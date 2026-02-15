@@ -1,0 +1,21 @@
+from sqlalchemy import Column, Integer, String, DateTime, Text, JSON
+from datetime import datetime
+from ..database import Base
+from sqlalchemy.orm import relationship
+
+class User(Base):
+    __tablename__ = "users"
+
+    id = Column(Integer, primary_key=True, index=True)
+    email = Column(String, unique=True, index=True, nullable=False)
+    hashed_password = Column(String, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    resume_text = Column(Text, nullable=True)
+    resume_filename = Column(String, nullable=True)
+
+    phone = Column(String, nullable=True)
+    education = Column(String, nullable=True)
+    work_experience = Column(String, nullable=True)
+    skills = Column(JSON, default=list)
+    jobs = relationship("Job", back_populates="user")
+    applications = relationship("Application", back_populates="user")
