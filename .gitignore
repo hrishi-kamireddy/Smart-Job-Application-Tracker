@@ -1,0 +1,19 @@
+# Python virtual environments
+venv/
+.venv/
+env/
+__pycache__/
+*.pyc
+
+# Node modules (The heavy stuff)
+node_modules/
+dist/
+build/
+
+# Local databases and secrets
+*.db
+.env
+
+# OS generated files
+.DS_Store
+Thumbs.db
