@@ -1,0 +1,15 @@
+# Database
+*.db
+jobtracker.db
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+venv/
+env/
+.env
+
+# IDE
+.vscode/
+.idea/

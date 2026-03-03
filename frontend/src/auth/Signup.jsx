@@ -1,12 +1,13 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import api from "../api/axios";
+import toast from "react-hot-toast"
 
 export default function Signup() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
-  const [message, setMessage] = useState("");
+  //const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const navigate = useNavigate();
 
@@ -45,16 +46,15 @@ export default function Signup() {
         email: email,
         password: password,
       });
-      setMessage("User created successfully! Redirecting to login...");
+      toast.success("User created successfully! Redirecting to login...");
       setError("");
-      console.log(res.data);
 
       setTimeout(() => {
         navigate("/login");
       }, 2000);
     } catch (err) {
       console.error(err.response?.data);
-      setMessage("Error: " + (err.response?.data?.detail || "Signup failed"));
+      toast.error(err.response?.data?.detail || "Signup failed");
     }
   };
 
@@ -175,16 +175,16 @@ export default function Signup() {
           </button>
         </form>
 
-        {message && (
-          <p style={{
-            marginTop: "20px",
-            textAlign: "center",
-            color: message.includes("Error") ? "#ef4444" : "#10b981",
-            fontWeight: "500"
-          }}>
-            {message}
-          </p>
-        )}
+{/*         {message && ( */}
+{/*           <p style={{ */}
+{/*             marginTop: "20px", */}
+{/*             textAlign: "center", */}
+{/*             color: message.includes("Error") ? "#ef4444" : "#10b981", */}
+{/*             fontWeight: "500" */}
+{/*           }}> */}
+{/*             {message} */}
+{/*           </p> */}
+{/*         )} */}
 
         <p style={{ marginTop: "24px", textAlign: "center", color: "#666" }}>
           Already have an account?{" "}

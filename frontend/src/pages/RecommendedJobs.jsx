@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import api from "../api/axios";
 import { useAuth } from "../context/AuthContext";
 import { useNavigate } from "react-router-dom";
+import toast from "react-hot-toast"
 
 export default function Applications() {
   const [applications, setApplications] = useState([]);
@@ -53,9 +54,10 @@ export default function Applications() {
       );
 
       setEditingStatusId(null);
+      toast.success(`Status updated to ${newStatus}`);
     } catch (err) {
       console.error(err);
-      alert(err.response?.data?.detail || "Failed to update status");
+      toast.error(err.response?.data?.detail || "Failed to update status");
     }
   };
 

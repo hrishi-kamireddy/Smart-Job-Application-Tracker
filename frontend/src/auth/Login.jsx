@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
+import toast from "react-hot-toast"
 
 export default function Login() {
   const [email, setEmail] = useState("");
@@ -11,13 +12,11 @@ export default function Login() {
   const handleSubmit = async (e) => {
     e.preventDefault();
     try {
-      console.log("Logging in...");
       await login(email, password);
-      console.log("Login successful");
       navigate("/dashboard");
     } catch (err) {
       console.error("Login error:", err);
-      alert("Invalid credentials");
+      toast.error("Invalid credentials");
     }
   };
 

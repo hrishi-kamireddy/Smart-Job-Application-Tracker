@@ -19,25 +19,20 @@ def extract_skills(text: str):
     if not text:
         return []
 
-    # Convert to lowercase for matching
     text_lower = text.lower()
 
-    # Split by any non-alphanumeric character
     words = re.findall(r"[a-zA-Z+#]+", text_lower)
 
     found_skills = set()
 
-    # Method 1: Direct word matching
     for word in words:
         if word in SKILLS:
             found_skills.add(word)
 
-    # Method 2: Substring matching in full text
     for skill in SKILLS:
         if skill in text_lower:
             found_skills.add(skill)
 
-    # Method 3: Special cases
     special_cases = {
         "node.js": "nodejs",
         "node js": "nodejs",

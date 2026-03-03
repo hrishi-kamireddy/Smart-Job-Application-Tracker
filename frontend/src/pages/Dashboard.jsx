@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import api from "../api/axios";
 import { useAuth } from "../context/AuthContext";
 import { useNavigate } from "react-router-dom";
+import toast from 'react-hot-toast'
 
 export default function Dashboard() {
   const [jobs, setJobs] = useState([]);
@@ -20,11 +21,9 @@ export default function Dashboard() {
 
   const fetchJobs = (query = "") => {
     setLoading(true);
-    console.log("Fetching jobs with query:", query);
     api
       .get(`/jobs/recommended?search=${query}`)
       .then((res) => {
-        console.log("Jobs fetched:", res.data);
         setJobs(res.data);
         setLoading(false);
       })
@@ -35,13 +34,10 @@ export default function Dashboard() {
   };
 
   const fetchApplications = () => {
-    console.log("Fetching applications...");
     api
       .get("/applications")
       .then((res) => {
-        console.log("Applications fetched:", res.data);
         const ids = new Set(res.data.map((app) => app.job_id));
-        console.log("Applied job IDs:", Array.from(ids));
         setAppliedJobIds(ids);
       })
       .catch((err) => console.error("Error fetching applications:", err));
@@ -49,16 +45,13 @@ export default function Dashboard() {
 
   useEffect(() => {
     if (!isAuthenticated) {
-      console.log("Not authenticated, redirecting to login");
       navigate("/login");
       return;
     }
 
-    console.log("Fetching user info...");
     api
       .get("/me")
       .then((res) => {
-        console.log("User info:", res.data);
         setResumeUploaded(res.data.has_resume);
 
         if (res.data.has_resume) {
@@ -68,12 +61,10 @@ export default function Dashboard() {
             education: res.data.education || "Not specified",
             uploadedAt: res.data.created_at || new Date().toISOString()
           });
-          setResumeFilename(res.data.resume_filename || "Resume.pdf"); // Get filename from backend
-          console.log("Resume uploaded, fetching jobs...");
+          setResumeFilename(res.data.resume_filename || "Resume.pdf");
           fetchJobs();
           fetchApplications();
         } else {
-          console.log("No resume uploaded yet");
         }
       })
       .catch((err) => {
@@ -111,10 +102,10 @@ export default function Dashboard() {
     const files = e.dataTransfer.files;
     if (files.length > 0 && files[0].type === "application/pdf") {
       setResumeFile(files[0]);
-      setResumeFilename(files[0].name); // Store the filename
+      setResumeFilename(files[0].name);
       await uploadResume(files[0]);
     } else {
-      alert("Please upload a PDF file!");
+      toast.error("Please upload a PDF file!");
     }
   };
 
@@ -122,17 +113,17 @@ export default function Dashboard() {
     const files = e.target.files;
     if (files.length > 0 && files[0].type === "application/pdf") {
       setResumeFile(files[0]);
-      setResumeFilename(files[0].name); // Store the filename
+      setResumeFilename(files[0].name);
       await uploadResume(files[0]);
     } else {
-      alert("Please upload a PDF file!");
+      toast.error("Please upload a PDF file!");
     }
   };
 
   const uploadResume = async (file) => {
     const formData = new FormData();
     formData.append("file", file);
-
+    const toastId = toast.loading("Analyzing your resume...");
     try {
       setIsAnalyzing(true);
       await api.post("/resume/upload", formData, {
@@ -143,7 +134,7 @@ export default function Dashboard() {
 
       setTimeout(() => {
         setIsAnalyzing(false);
-        alert("Resume uploaded successfully!");
+        toast.success("Resume uploaded successfully!", { id: toastId });
         setResumeUploaded(true);
         setShowUploadCard(false);
         fetchJobs();
@@ -161,49 +152,47 @@ export default function Dashboard() {
     } catch (err) {
       console.error(err);
       setIsAnalyzing(false);
-      alert(err.response?.data?.detail || "Failed to upload resume.");
+      toast.error(err.response?.data?.detail || "Failed to upload resume.", { id: toastId });
     }
   };
 
   const handleEasyApply = async (job) => {
-    // DEBUG: Check what the job object looks like
-    console.log("Job object:", job);
-    console.log("Has apply_url?", job.apply_url);
-    console.log("Apply URL value:", job.apply_url);
 
     // Check if already applied
-    if (appliedJobIds.has(job.id)) return alert("Already applied!");
+    if (appliedJobIds.has(job.id)) {
+        toast.error("You've already applied to this job!"); //
+        return;
+    }
 
     try {
       // If job has an external application URL, open it
       if (job.apply_url) {
-        console.log("Opening URL:", job.apply_url);
         // Open the company's career page in a new tab
         window.open(job.apply_url, '_blank');
+        const toastId = toast.loading("Tracking application...");
 
         // Still track the application in our database
         await api.post(`/easy/apply?job_id=${job.id}`);
 
-        alert("Application page opened in a new tab! Please complete your application there.");
+        toast.success("Application page opened! Complete it in the new tab.", { id: toastId });
         setAppliedJobIds((prev) => new Set(prev).add(job.id));
       }
       // Fallback: just track in database (for jobs without apply_url)
       else {
-        console.log("No apply_url found, just tracking");
+        const toastId = toast.loading("Submitting application...");
         const res = await api.post(`/easy/apply?job_id=${job.id}`);
-        alert(res.data.message || "Application tracked!");
+        toast.success(res.data.message || "Application tracked!", { id: toastId });
         setAppliedJobIds((prev) => new Set(prev).add(job.id));
       }
     } catch (err) {
       console.error(err);
-      alert(err.response?.data?.detail || "Failed to apply");
+      toast.error(err.response?.data?.detail || "Failed to apply");
     }
   };
 
   const handleReplaceResume = () => {
     // Fetch fresh resume data before showing the upload card
     api.get("/me").then((res) => {
-      console.log("Fresh user data:", res.data);
       setCurrentResumeInfo({
         skills: res.data.skills || [],
         education: res.data.education || "Not specified",

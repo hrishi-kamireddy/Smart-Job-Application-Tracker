@@ -5,6 +5,7 @@ import Signup from "./auth/Signup";
 import Dashboard from "./pages/Dashboard";
 import Applications from "./pages/RecommendedJobs";
 import { AuthProvider } from "./context/AuthContext";
+import { Toaster } from "react-hot-toast" //new
 
 export default function App() {
   return (
@@ -29,6 +30,29 @@ export default function App() {
             <Route path="/applications" element={<Applications />} />
           </Routes>
         </BrowserRouter>
+        <Toaster
+          position="top-right"
+          toastOptions={{
+            duration: 3000,
+            style: {
+              background: '#1f1f2e',
+              color: '#fff',
+              border: '1px solid rgba(107, 70, 193, 0.5)',
+            },
+            success: {
+              iconTheme: {
+                primary: '#10b981',
+                secondary: '#fff',
+              },
+            },
+            error: {
+              iconTheme: {
+                primary: '#ef4444',
+                secondary: '#fff',
+              },
+            },
+          }}
+        />
       </div>
     </AuthProvider>
   );
