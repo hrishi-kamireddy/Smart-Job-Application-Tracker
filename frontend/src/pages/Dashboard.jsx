@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import api from "../api/axios";
 import { useAuth } from "../context/AuthContext";
 import { useNavigate } from "react-router-dom";
@@ -14,6 +14,7 @@ export default function Dashboard() {
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(0);
   const [loading, setLoading] = useState(false);
+  const recommendedJobsCache = useRef(new Map());
   const [isDragging, setIsDragging] = useState(false);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [showUploadCard, setShowUploadCard] = useState(false);
@@ -23,12 +24,25 @@ export default function Dashboard() {
   const navigate = useNavigate();
 
   const fetchJobs = (query = "", useResumeMatches = resumeUploaded, offset = page * pageSize) => {
+    const cacheKey = `${query.trim().toLowerCase()}::${offset}::${pageSize}`;
+    if (useResumeMatches && recommendedJobsCache.current.has(cacheKey)) {
+      setJobs(recommendedJobsCache.current.get(cacheKey));
+      setLoading(false);
+      return;
+    }
+
     setLoading(true);
     api.get(useResumeMatches
       ? `/jobs/recommended?search=${encodeURIComponent(query)}&offset=${offset}&limit=${pageSize}`
       : `/jobs?search=${encodeURIComponent(query)}&offset=${offset}&limit=${pageSize}`)
       .then((res) => {
         setJobs(res.data);
+        if (useResumeMatches) {
+          if (recommendedJobsCache.current.size >= 20) {
+            recommendedJobsCache.current.delete(recommendedJobsCache.current.keys().next().value);
+          }
+          recommendedJobsCache.current.set(cacheKey, res.data);
+        }
         setLoading(false);
       })
       .catch((err) => {
@@ -135,6 +149,7 @@ export default function Dashboard() {
         },
       });
 
+      recommendedJobsCache.current.clear();
       setIsAnalyzing(false);
       toast.success("Resume uploaded successfully!", { id: toastId });
       setResumeUploaded(true);
