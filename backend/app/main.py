@@ -2,8 +2,11 @@ import os
 import secrets
 import hashlib
 import json
+import time
+from collections import defaultdict, deque
 from datetime import datetime, timedelta
-from fastapi import FastAPI, HTTPException, Depends, UploadFile, File, Query, Form
+from threading import Lock
+from fastapi import FastAPI, HTTPException, Depends, UploadFile, File, Query, Form, Request, Response
 from pydantic import BaseModel
 from .database import SessionLocal
 from .description import clean_job_description
@@ -22,6 +25,45 @@ from fastapi.middleware.cors import CORSMiddleware
 from typing import List
 
 app = FastAPI()
+COOKIE_SECURE = os.getenv("COOKIE_SECURE", "true").lower() == "true"
+rate_limit_hits = defaultdict(deque)
+rate_limit_lock = Lock()
+
+def enforce_rate_limit(request: Request, scope: str, max_requests: int, window_seconds: int):
+    forwarded_for = request.headers.get("x-forwarded-for", "").split(",", 1)[0].strip()
+    client_host = forwarded_for or (request.client.host if request.client else "unknown")
+    key = f"{scope}:{client_host}"
+    now = time.monotonic()
+    with rate_limit_lock:
+        hits = rate_limit_hits[key]
+        while hits and now - hits[0] >= window_seconds:
+            hits.popleft()
+        if len(hits) >= max_requests:
+            raise HTTPException(status_code=429, detail="Too many attempts. Please wait a little and try again.")
+        hits.append(now)
+        if len(rate_limit_hits) > 5000:
+            for old_key, old_hits in list(rate_limit_hits.items()):
+                while old_hits and now - old_hits[0] >= window_seconds:
+                    old_hits.popleft()
+                if not old_hits:
+                    rate_limit_hits.pop(old_key, None)
+
+def start_session(response: Response, email: str, remember_me: bool):
+    max_age = 30 * 24 * 60 * 60 if remember_me else None
+    token_minutes = 30 * 24 * 60 if remember_me else 60
+    csrf_token = secrets.token_urlsafe(32)
+    token = create_access_token({"sub": email, "csrf": csrf_token}, expires_minutes=token_minutes)
+    response.set_cookie(
+        key="smarttracker_session",
+        value=token,
+        max_age=max_age,
+        httponly=True,
+        secure=COOKIE_SECURE,
+        samesite="lax",
+        path="/",
+    )
+    return {"csrf_token": csrf_token}
+
 origins = [origin.strip() for origin in os.getenv("FRONTEND_ORIGINS", "http://localhost:5173").split(",") if origin.strip()]
 app.add_middleware(
     CORSMiddleware,
@@ -45,8 +87,7 @@ if inspect(engine).has_table("users"):
 Base.metadata.create_all(bind=engine)
 
 class Token(BaseModel):
-    access_token: str
-    token_type: str
+    csrf_token: str
 
 class GoogleLoginRequest(BaseModel):
     credential: str
@@ -73,10 +114,13 @@ def signup(user: UserCreate, db=Depends(get_db)):
 
 @app.post("/login", response_model=Token)
 def login(
+    request: Request,
+    response: Response,
     form_data: OAuth2PasswordRequestForm = Depends(),
     remember_me: bool = Form(False),
     db: Session = Depends(get_db)
 ):
+    enforce_rate_limit(request, "password-login", 10, 15 * 60)
     db_user = db.query(User).filter(User.email == form_data.username).first()
 
     if not db_user:
@@ -84,12 +128,11 @@ def login(
     if not verify_password(form_data.password, db_user.hashed_password):
         raise HTTPException(status_code=401, detail="Incorrect password. Try again.")
 
-    token_minutes = 30 * 24 * 60 if remember_me else 60
-    token = create_access_token({"sub": db_user.email}, expires_minutes=token_minutes)
-    return {"access_token": token, "token_type": "bearer"}
+    return start_session(response, db_user.email, remember_me)
 
 @app.post("/auth/google", response_model=Token)
-def google_login(payload: GoogleLoginRequest, db: Session = Depends(get_db)):
+def google_login(payload: GoogleLoginRequest, request: Request, response: Response, db: Session = Depends(get_db)):
+    enforce_rate_limit(request, "google-login", 20, 60)
     client_id = os.getenv("GOOGLE_CLIENT_ID")
     if not client_id:
         raise HTTPException(status_code=503, detail="Google sign-in is not configured yet.")
@@ -124,9 +167,18 @@ def google_login(payload: GoogleLoginRequest, db: Session = Depends(get_db)):
         db.commit()
         db.refresh(db_user)
 
-    token_minutes = 30 * 24 * 60 if payload.remember_me else 60
-    token = create_access_token({"sub": db_user.email}, expires_minutes=token_minutes)
-    return {"access_token": token, "token_type": "bearer"}
+    return start_session(response, db_user.email, payload.remember_me)
+
+@app.post("/logout")
+def logout(response: Response):
+    response.delete_cookie(
+        key="smarttracker_session",
+        path="/",
+        secure=COOKIE_SECURE,
+        httponly=True,
+        samesite="lax",
+    )
+    return {"message": "Logged out"}
 
 
 
@@ -167,15 +219,25 @@ def get_jobs(
     return jobs
 
 @app.post("/resume/upload")
-def resume_upload(file: UploadFile = File(...), db: Session = Depends(get_db), current_user=Depends(get_current_user)):
+def resume_upload(request: Request, file: UploadFile = File(...), db: Session = Depends(get_db), current_user=Depends(get_current_user)):
+    enforce_rate_limit(request, f"resume-upload:{current_user.id}", 10, 60 * 60)
     if file.content_type != "application/pdf":
         raise HTTPException(status_code=400, detail="Only PDF files are allowed")
 
-    pdf_bytes = file.file.read()
-    doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+    pdf_bytes = file.file.read(10 * 1024 * 1024 + 1)
+    if len(pdf_bytes) > 10 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Resume PDF must be 10 MB or smaller.")
+    try:
+        doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+    except (fitz.FileDataError, ValueError):
+        raise HTTPException(status_code=400, detail="The uploaded file could not be read as a PDF.")
+    if len(doc) > 50:
+        doc.close()
+        raise HTTPException(status_code=400, detail="Resume PDF must have 50 pages or fewer.")
     text = ""
     for page in doc:
         text += page.get_text()
+    doc.close()
 
     user_in_db = db.query(User).filter(User.id == current_user.id).first()
     if not user_in_db:
@@ -188,6 +250,9 @@ def resume_upload(file: UploadFile = File(...), db: Session = Depends(get_db), c
 
     # Store resume text
     user_in_db.resume_text = text
+    user_in_db.recommended_cache = None
+    user_in_db.recommended_cache_key = None
+    user_in_db.recommended_cache_updated_at = None
 
     # Skills should work as-is (JSON column)
     user_in_db.skills = skills_list
@@ -208,6 +273,19 @@ def resume_upload(file: UploadFile = File(...), db: Session = Depends(get_db), c
     db.refresh(user_in_db)
 
     return {"message": "Resume uploaded successfully"}
+
+@app.delete("/resume")
+def delete_resume(db: Session = Depends(get_db), current_user=Depends(get_current_user)):
+    current_user.resume_text = None
+    current_user.resume_filename = None
+    current_user.skills = []
+    current_user.education = None
+    current_user.work_experience = None
+    current_user.recommended_cache = None
+    current_user.recommended_cache_key = None
+    current_user.recommended_cache_updated_at = None
+    db.commit()
+    return {"message": "Resume data deleted"}
 
 
 @app.get("/jobs/recommended", response_model=List[JobMatchResponse])

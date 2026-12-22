@@ -1,14 +1,15 @@
 import axios from "axios";
 
 const api = axios.create({
-  baseURL: import.meta.env.VITE_API_URL || "http://localhost:8001",
+  baseURL: import.meta.env.PROD ? "/api" : (import.meta.env.VITE_API_URL || "http://localhost:8001"),
+  withCredentials: true,
 });
 
-// Attach JWT token automatically to all requests
 api.interceptors.request.use((config) => {
-  const token = localStorage.getItem("token") || sessionStorage.getItem("token");
-  if (token) {
-    config.headers.Authorization = `Bearer ${token}`;
+  const method = (config.method || "get").toLowerCase();
+  if (!["get", "head", "options"].includes(method)) {
+    const csrfToken = localStorage.getItem("csrf_token") || sessionStorage.getItem("csrf_token");
+    if (csrfToken) config.headers["X-CSRF-Token"] = csrfToken;
   }
   return config;
 });
@@ -21,6 +22,10 @@ api.interceptors.response.use(
       // Token expired or invalid
       localStorage.removeItem("token");
       sessionStorage.removeItem("token");
+      localStorage.removeItem("auth_session");
+      sessionStorage.removeItem("auth_session");
+      localStorage.removeItem("csrf_token");
+      sessionStorage.removeItem("csrf_token");
       window.location.href = "/login";
     }
     return Promise.reject(error);

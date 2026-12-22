@@ -1,8 +1,9 @@
 from datetime import datetime, timedelta
 import os
+import secrets
 from jose import JWTError, jwt
 from passlib.context import CryptContext
-from fastapi import Depends, HTTPException, status
+from fastapi import Cookie, Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.orm import Session
 from .database import SessionLocal
@@ -38,7 +39,7 @@ def decode_access_token(token: str):
     except JWTError:
         return None
 
-oauth2_scheme = OAuth2PasswordBearer(tokenUrl="login")
+oauth2_scheme = OAuth2PasswordBearer(tokenUrl="login", auto_error=False)
 
 def get_db():
     db = SessionLocal()
@@ -47,8 +48,28 @@ def get_db():
     finally:
         db.close()
 
-def get_current_user(token: str = Depends(oauth2_scheme), db: Session = Depends(get_db)):
-    email = decode_access_token(token)
+def get_current_user(
+    request: Request,
+    bearer_token: str | None = Depends(oauth2_scheme),
+    access_token: str | None = Cookie(default=None, alias="smarttracker_session"),
+    db: Session = Depends(get_db),
+):
+    token = access_token or bearer_token
+    if not token:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token")
+
+    try:
+        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
+        email = payload.get("sub")
+    except JWTError:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token")
+
+    if request.method not in {"GET", "HEAD", "OPTIONS"}:
+        expected_csrf = payload.get("csrf")
+        provided_csrf = request.headers.get("X-CSRF-Token", "")
+        if not expected_csrf or not provided_csrf or not secrets.compare_digest(expected_csrf, provided_csrf):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Request security check failed. Please sign in again.")
+
     if not email:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token")
     user = db.query(User).filter(User.email == email).first()

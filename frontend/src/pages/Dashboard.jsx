@@ -204,6 +204,23 @@ export default function Dashboard() {
     });
   };
 
+  const handleDeleteResume = async () => {
+    if (!window.confirm("Delete your saved resume and extracted profile data? This cannot be undone.")) return;
+    try {
+      await api.delete("/resume");
+      recommendedJobsCache.current.clear();
+      setResumeUploaded(false);
+      setShowAllJobs(false);
+      setShowUploadCard(false);
+      setCurrentResumeInfo(null);
+      setResumeFilename("Resume.pdf");
+      setPage(0);
+      toast.success("Resume data deleted.");
+    } catch (error) {
+      toast.error(error.response?.data?.detail || "Couldn't delete the saved resume.");
+    }
+  };
+
   const formatDate = (dateString) => {
     const date = new Date(dateString);
     return date.toLocaleDateString("en-US", {
@@ -503,6 +520,11 @@ export default function Dashboard() {
                 >
                   Upload New Resume
                 </button>}
+                {resumeUploaded && <button
+                  onClick={handleDeleteResume}
+                  className="button-secondary"
+                  style={{ padding: "10px 16px", color: "#fda4af", borderColor: "rgba(251,113,133,.28)" }}
+                >Delete resume data</button>}
               </div>
             </div>
 

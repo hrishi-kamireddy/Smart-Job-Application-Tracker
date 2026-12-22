@@ -71,8 +71,10 @@ Set these environment variables in the hosting platform:
 - `SECRET_KEY`: a long, randomly generated secret used for login tokens.
 - `DATABASE_URL`: a persistent SQLAlchemy database URL. PostgreSQL URLs should use `postgresql+psycopg://...`; SQLite is the local default.
 - `FRONTEND_ORIGINS`: comma-separated deployed frontend origins, for example `https://app.example.com`.
-- `VITE_API_URL`: public API origin used when building the frontend, for example `https://api.example.com`.
+- `COOKIE_SECURE=true`: require secure HTTPS cookies in the deployed backend. Local development defaults to secure cookies as well; set `COOKIE_SECURE=false` only if your local browser cannot use secure localhost cookies.
 - `GOOGLE_CLIENT_ID`: Google OAuth web client ID used by the backend to verify Google sign-ins.
 - `VITE_GOOGLE_CLIENT_ID`: the same Google OAuth web client ID, available to the frontend at build time.
+
+The frontend proxies `/api/*` through Vercel to the Render backend so login cookies remain first-party. Password and Google sign-in use an `HttpOnly` session cookie; browser JavaScript only stores a CSRF token, not the session token. Login attempts and resume uploads are rate-limited, and resume uploads are limited to 10 MB and 50 pages. Users can delete their saved resume text and extracted profile from the dashboard.
 
 Deploy the backend as an ASGI service using `uvicorn app.main:app --host 0.0.0.0 --port $PORT` (or the platform's equivalent). Deploy the frontend as a static Vite build with `npm run build`, and configure the host to serve `index.html` for client-side routes.

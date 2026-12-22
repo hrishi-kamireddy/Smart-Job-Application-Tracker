@@ -3,15 +3,25 @@ import api from "../api/axios";
 
 const AuthContext = createContext();
 
+// Remove bearer tokens left by older builds; sessions now use an HttpOnly cookie.
+localStorage.removeItem("token");
+sessionStorage.removeItem("token");
+
 export const AuthProvider = ({ children }) => {
   const [isAuthenticated, setIsAuthenticated] = useState(
-    !!(localStorage.getItem("token") || sessionStorage.getItem("token"))
+    !!(localStorage.getItem("auth_session") || sessionStorage.getItem("auth_session"))
   );
 
-  const storeToken = useCallback((token, rememberMe) => {
+  const storeSession = useCallback((csrfToken, rememberMe) => {
     localStorage.removeItem("token");
     sessionStorage.removeItem("token");
-    (rememberMe ? localStorage : sessionStorage).setItem("token", token);
+    localStorage.removeItem("csrf_token");
+    sessionStorage.removeItem("csrf_token");
+    localStorage.removeItem("auth_session");
+    sessionStorage.removeItem("auth_session");
+    const storage = rememberMe ? localStorage : sessionStorage;
+    storage.setItem("csrf_token", csrfToken);
+    storage.setItem("auth_session", "true");
     setIsAuthenticated(true);
   }, []);
 
@@ -25,18 +35,27 @@ export const AuthProvider = ({ children }) => {
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
     });
 
-    storeToken(res.data.access_token, rememberMe);
-  }, [storeToken]);
+    storeSession(res.data.csrf_token, rememberMe);
+  }, [storeSession]);
 
   const loginWithGoogle = useCallback(async (credential, rememberMe = false) => {
     const res = await api.post("/auth/google", { credential, remember_me: rememberMe });
-    storeToken(res.data.access_token, rememberMe);
-  }, [storeToken]);
+    storeSession(res.data.csrf_token, rememberMe);
+  }, [storeSession]);
 
-  const logout = useCallback(() => {
+  const logout = useCallback(async () => {
     localStorage.removeItem("token");
     sessionStorage.removeItem("token");
+    localStorage.removeItem("csrf_token");
+    sessionStorage.removeItem("csrf_token");
+    localStorage.removeItem("auth_session");
+    sessionStorage.removeItem("auth_session");
     setIsAuthenticated(false);
+    try {
+      await api.post("/logout");
+    } catch {
+      // Clear local session state even if the backend is unavailable.
+    }
   }, []);
 
   return (
