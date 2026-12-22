@@ -55,6 +55,12 @@ a { color: var(--lavender); text-underline-offset: 3px; }
 .button-primary:hover:not(:disabled) { transform: translateY(-2px); box-shadow: inset 0 1px rgba(255,255,255,.3), 0 12px 30px rgba(139,92,246,.35) !important; }
 .button-secondary { border: 1px solid var(--line) !important; border-radius: 9px !important; background: rgba(255,255,255,.025) !important; color: #e2e8f0 !important; }
 .button-secondary:hover:not(:disabled) { transform: translateY(-1px); border-color: var(--line-bright) !important; background: rgba(139,92,246,.08) !important; }
+.resume-file-control { display: inline-flex; align-items: center; gap: 8px; max-width: min(100%, 300px); padding: 5px 6px 5px 11px; border: 1px solid rgba(255,255,255,.09); border-radius: 10px; background: rgba(16,16,24,.82); }
+.resume-file-name { overflow: hidden; color: #a8b2c1; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+.resume-delete-icon { display: grid; flex: 0 0 36px; width: 36px; height: 36px; place-items: center; padding: 0; border: 1px solid rgba(248,113,113,.65); border-radius: 8px; background: rgba(127,29,29,.14); color: #fca5a5; cursor: pointer; transition: background-color .18s ease, border-color .18s ease, color .18s ease; }
+.resume-delete-icon svg { width: 18px; height: 18px; }
+.resume-delete-icon:hover { border-color: #f87171; background: rgba(127,29,29,.3); color: #fecaca; }
+.resume-delete-icon:focus-visible { outline: 2px solid #fca5a5; outline-offset: 2px; }
 
 .home-page { position: relative; min-height: 100vh; overflow: hidden; color: #f8fafc; }
 .home-page::before { content: ""; position: absolute; z-index: 0; left: 50%; top: 105px; width: min(980px, 94vw); height: 620px; transform: translateX(-50%); pointer-events: none; background: radial-gradient(ellipse at 50% 25%, rgba(124,58,237,.17), transparent 58%); filter: blur(55px); }
@@ -68,11 +74,8 @@ a { color: var(--lavender); text-underline-offset: 3px; }
 .home-hero p { max-width: 630px; margin: 0 auto; color: #94a3b8; font-size: clamp(15px, 1.7vw, 18px); line-height: 1.7; }
 .hero-actions { display: flex; justify-content: center; gap: 12px; margin-top: 22px; }
 .hero-actions button { padding: 13px 20px !important; }
-.hero-proof { display: flex; justify-content: center; flex-wrap: wrap; gap: 22px; margin-top: 17px; color: #64748b; font-size: 12px; }
-.hero-proof span::before { content: "✦"; margin-right: 7px; color: #a78bfa; }
 .home-feature-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; width: min(1000px, calc(100% - 48px)); margin: 0 auto 36px; }
-.feature-tile { min-height: 132px; padding: 19px; border: 1px solid var(--line); border-radius: 14px; background: linear-gradient(145deg,rgba(20,20,31,.85),rgba(12,12,19,.76)); box-shadow: inset 0 1px rgba(255,255,255,.06); transition: border-color .22s, transform .22s, background .22s; }
-.feature-tile:hover { transform: translateY(-4px); border-color: var(--line-bright); background: linear-gradient(145deg,rgba(31,24,46,.92),rgba(12,12,19,.8)); }
+.feature-tile { min-height: 132px; padding: 19px; border: 1px solid var(--line); border-radius: 14px; background: linear-gradient(145deg,rgba(20,20,31,.85),rgba(12,12,19,.76)); box-shadow: inset 0 1px rgba(255,255,255,.06); cursor: default; }
 .feature-icon { display: grid; place-items: center; width: 35px; height: 35px; margin-bottom: 12px; border: 1px solid rgba(196,181,253,.2); border-radius: 10px; background: rgba(124,58,237,.13); color: #c4b5fd; font-size: 15px; }
 .feature-tile h3 { margin: 0 0 7px; color: #f8fafc; font-size: 15px; letter-spacing: -.02em; }
 .feature-tile p { margin: 0; color: #8290a4; font-size: 13px; line-height: 1.55; }
@@ -161,7 +164,6 @@ a { color: var(--lavender); text-underline-offset: 3px; }
   .home-hero h1 { margin-top: 15px; margin-bottom: 10px; font-size: clamp(42px, 5.5vw, 58px); }
   .home-hero p { font-size: 15px; line-height: 1.5; }
   .hero-actions { margin-top: 16px; }
-  .hero-proof { margin-top: 12px; }
   .home-feature-grid { margin-bottom: 20px; }
   .feature-tile { min-height: 118px; padding: 16px; }
   .feature-icon { width: 30px; height: 30px; margin-bottom: 9px; }

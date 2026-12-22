@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import inspect, text, func
 from .database import engine, Base
 import fitz
-from .matching import extract_keywords, keyword_overlap, match_score_calculation
+from .matching import MATCH_ALGORITHM_VERSION, RECOMMENDATION_THRESHOLD, extract_keywords, match_score_calculation
 from .skills import extract_skills, extract_education, extract_experience
 from .models.application import Application
 from .schemas import UserCreate, JobMatchResponse, ApplicationResponse, UserResponse
@@ -248,11 +248,13 @@ def resume_upload(request: Request, file: UploadFile = File(...), db: Session = 
     education_list = extract_education(text)
     experience_list = extract_experience(text)
 
-    # Store resume text
+    # Re-uploading the same parsed resume should preserve its recommendations.
+    resume_changed = user_in_db.resume_text != text or set(user_in_db.skills or []) != set(skills_list)
     user_in_db.resume_text = text
-    user_in_db.recommended_cache = None
-    user_in_db.recommended_cache_key = None
-    user_in_db.recommended_cache_updated_at = None
+    if resume_changed:
+        user_in_db.recommended_cache = None
+        user_in_db.recommended_cache_key = None
+        user_in_db.recommended_cache_updated_at = None
 
     # Skills should work as-is (JSON column)
     user_in_db.skills = skills_list
@@ -312,6 +314,7 @@ def recommended_jobs(
     latest_job_id = db.query(func.max(Job.id)).scalar()
     resume_fingerprint = hashlib.sha256((current_user.resume_text or "").encode("utf-8")).hexdigest()
     cache_key = hashlib.sha256(json.dumps({
+        "algorithm": MATCH_ALGORITHM_VERSION,
         "resume": resume_fingerprint,
         "skills": sorted(current_user.skills or []),
         "search": normalized_search.casefold(),
@@ -333,7 +336,7 @@ def recommended_jobs(
         ranked = []
         for job in query.yield_per(250):
             score = match_score_calculation(current_user, job, resume_keywords, resume_skills)
-            if score >= 5:
+            if score >= RECOMMENDATION_THRESHOLD:
                 ranked.append([job.id, score])
         ranked.sort(key=lambda item: (-item[1], item[0]))
         current_user.recommended_cache = ranked

@@ -1,32 +1,43 @@
+import math
 import re
-from .skills import extract_skills
 from collections import Counter
-from sqlalchemy.sql.functions import current_user
 
-STOPWORDS = {"the", "and", "a", "to", "of", "in", "for", "on", "with",
-    "is", "that", "this", "as", "an", "are", "be"}
+from .skills import extract_skills
+
+MATCH_ALGORITHM_VERSION = "v2"
+RECOMMENDATION_THRESHOLD = 20
+STOPWORDS = {
+    "the", "and", "a", "to", "of", "in", "for", "on", "with", "is", "that", "this", "as", "an", "are", "be",
+    "you", "your", "our", "we", "they", "their", "will", "can", "may", "must", "from", "or", "at", "by",
+    "job", "role", "position", "team", "work", "working", "experience", "years", "ability", "including", "required",
+    "preferred", "responsibilities", "qualifications", "candidate", "company", "support", "strong", "plus", "within",
+}
+
+
 def extract_keywords(text: str):
-    if not text:
-        return Counter()
-    words = re.findall(r"[a-zA-Z]+", text.lower())
-    keywords = [w for w in words if w not in STOPWORDS and len(w) > 2]
-    return Counter(keywords)
+    words = re.findall(r"[a-z][a-z0-9+#.]*", (text or "").lower())
+    return Counter(word for word in words if len(word) > 2 and word not in STOPWORDS)
+
+
 def keyword_overlap(a: Counter, b: Counter):
-    return sum(min(a[word], b[word]) for word in a if word in b)
+    return sum(min(a[word], b[word]) for word in a.keys() & b.keys())
+
+
 def match_score_calculation(user, job, resume_keywords=None, resume_skills=None):
-    TITLE_WEIGHT = 2.0
-    SKILLS_WEIGHT = 1.5
-    DESCRIPTION_WEIGHT = 1.0
-    if resume_keywords is None:
-        resume_keywords = extract_keywords(user.resume_text)
-    if resume_skills is None:
-        resume_skills = set(user.skills or [])
-    title_keywords = extract_keywords(job.title)
-    description_keywords = extract_keywords(job.description)
-    title_score = keyword_overlap(resume_keywords, title_keywords)
-    description_score = keyword_overlap(resume_keywords, description_keywords)
-    skills_match = resume_skills & set(extract_skills(job.description or ""))
-    skills_bonus = len(skills_match)
-    weighted = title_score * TITLE_WEIGHT + description_score * DESCRIPTION_WEIGHT + skills_bonus * SKILLS_WEIGHT
-    score = round((weighted / max(len(resume_keywords), 1)) * 100, 2)
-    return score
+    """Return a stable 0–100 score from skill, title, and description evidence."""
+    resume_keywords = resume_keywords if resume_keywords is not None else extract_keywords(user.resume_text)
+    resume_terms = set(resume_keywords)
+    resume_skills = {skill.casefold() for skill in (resume_skills if resume_skills is not None else (user.skills or []))}
+
+    title_terms = set(extract_keywords(job.title))
+    description_terms = set(extract_keywords(job.description))
+    title_coverage = len(resume_terms & title_terms) / max(len(title_terms), 1)
+    description_similarity = len(resume_terms & description_terms) / max(math.sqrt(len(resume_terms) * len(description_terms)), 1)
+
+    job_skills = {skill.casefold() for skill in extract_skills(job.description or "")}
+    if resume_skills:
+        skill_coverage = len(resume_skills & job_skills) / len(resume_skills)
+        score = 50 * skill_coverage + 30 * title_coverage + 20 * description_similarity
+    else:
+        score = 60 * title_coverage + 40 * description_similarity
+    return round(min(score, 100), 1)

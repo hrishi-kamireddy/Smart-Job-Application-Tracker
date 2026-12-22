@@ -42,7 +42,6 @@ export default function Home() {
           <button className="button-primary" onClick={() => navigate(primaryPath)} style={{ padding: "14px 20px" }}>Start your search <span aria-hidden="true">→</span></button>
           {isAuthenticated && <button className="button-secondary" onClick={() => navigate("/applications")} style={{ padding: "13px 18px" }}>View applications</button>}
         </div>
-        <div className="hero-proof"><span>Resume-based matching</span><span>Live job catalog</span><span>Application tracking</span></div>
       </section>
 
       <section className="home-feature-grid" aria-label="What JobTrack AI does">

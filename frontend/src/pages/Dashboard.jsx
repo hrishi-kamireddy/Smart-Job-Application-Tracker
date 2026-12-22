@@ -520,11 +520,20 @@ export default function Dashboard() {
                 >
                   Upload New Resume
                 </button>}
-                {resumeUploaded && <button
-                  onClick={handleDeleteResume}
-                  className="button-secondary"
-                  style={{ padding: "10px 16px", color: "#fda4af", borderColor: "rgba(251,113,133,.28)" }}
-                >Delete resume data</button>}
+                {resumeUploaded && <div className="resume-file-control">
+                  <span className="resume-file-name" title={resumeFilename}>📄 {resumeFilename}</span>
+                  <button
+                    type="button"
+                    onClick={handleDeleteResume}
+                    className="resume-delete-icon"
+                    aria-label={`Delete saved resume ${resumeFilename}`}
+                    title="Delete saved resume"
+                  >
+                    <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M3 6h18M8 6V4h8v2m3 0-1 14H6L5 6m4 4v6m6-6v6" />
+                    </svg>
+                  </button>
+                </div>}
               </div>
             </div>
 
@@ -555,7 +564,11 @@ export default function Dashboard() {
             </p>}
 
             {!loading && jobs.length === 0 && (
-              <p style={{ color: "rgba(255,255,255,0.6)" }}>No matching jobs found. Try adjusting your search.</p>
+              <p style={{ color: "rgba(255,255,255,0.6)" }}>
+                {resumeUploaded && !showAllJobs
+                  ? "No jobs reached the 20% match threshold. Browse all jobs or try a different search."
+                  : "No matching jobs found. Try adjusting your search."}
+              </p>
             )}
 
             {!loading && jobs.length > 0 && (
