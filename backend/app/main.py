@@ -1,9 +1,13 @@
-from fastapi import FastAPI, HTTPException, Depends, UploadFile, File
+import os
+import secrets
+from fastapi import FastAPI, HTTPException, Depends, UploadFile, File, Query, Form
 from pydantic import BaseModel
 from .database import SessionLocal
+from .description import clean_job_description
 from .models import User, Job
 from .auth import hash_password, verify_password, create_access_token, get_current_user
 from sqlalchemy.orm import Session
+from sqlalchemy import inspect, text
 from .database import engine, Base
 import fitz
 from .matching import extract_keywords, keyword_overlap, match_score_calculation
@@ -15,9 +19,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from typing import List
 
 app = FastAPI()
-origins = [
-    "http://localhost:5173",  # frontend URL
-]
+origins = [origin.strip() for origin in os.getenv("FRONTEND_ORIGINS", "http://localhost:5173").split(",") if origin.strip()]
 app.add_middleware(
     CORSMiddleware,
     allow_origins=origins,
@@ -25,11 +27,19 @@ app.add_middleware(
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["*"],
 )
+if inspect(engine).has_table("users") and "google_sub" not in {column["name"] for column in inspect(engine).get_columns("users")}:
+    with engine.begin() as connection:
+        connection.execute(text("ALTER TABLE users ADD COLUMN google_sub VARCHAR"))
+        connection.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_users_google_sub ON users (google_sub)"))
 Base.metadata.create_all(bind=engine)
 
 class Token(BaseModel):
     access_token: str
     token_type: str
+
+class GoogleLoginRequest(BaseModel):
+    credential: str
+    remember_me: bool = False
 
 def get_db():
     db = SessionLocal()
@@ -53,19 +63,58 @@ def signup(user: UserCreate, db=Depends(get_db)):
 @app.post("/login", response_model=Token)
 def login(
     form_data: OAuth2PasswordRequestForm = Depends(),
+    remember_me: bool = Form(False),
     db: Session = Depends(get_db)
 ):
-    print("Form Data:", form_data.username, form_data.password)
     db_user = db.query(User).filter(User.email == form_data.username).first()
-    print("DB User:", db_user)
 
     if not db_user:
-        raise HTTPException(status_code=401, detail="User not found")
+        raise HTTPException(status_code=401, detail="Account not found. Check your email or create an account.")
     if not verify_password(form_data.password, db_user.hashed_password):
-        print("Password mismatch")
-        raise HTTPException(status_code=401, detail="Invalid credentials")
+        raise HTTPException(status_code=401, detail="Incorrect password. Try again.")
 
-    token = create_access_token({"sub": db_user.email})
+    token_minutes = 30 * 24 * 60 if remember_me else 60
+    token = create_access_token({"sub": db_user.email}, expires_minutes=token_minutes)
+    return {"access_token": token, "token_type": "bearer"}
+
+@app.post("/auth/google", response_model=Token)
+def google_login(payload: GoogleLoginRequest, db: Session = Depends(get_db)):
+    client_id = os.getenv("GOOGLE_CLIENT_ID")
+    if not client_id:
+        raise HTTPException(status_code=503, detail="Google sign-in is not configured yet.")
+
+    try:
+        from google.auth.transport.requests import Request as GoogleRequest
+        from google.oauth2 import id_token
+        identity = id_token.verify_oauth2_token(payload.credential, GoogleRequest(), client_id)
+    except ImportError as error:
+        print(f"Google sign-in dependency unavailable: {type(error).__name__}")
+        raise HTTPException(status_code=503, detail="Google sign-in dependency is missing from the backend environment. Install backend requirements and restart it.")
+    except ValueError as error:
+        print(f"Google credential rejected: {type(error).__name__}: {error}")
+        raise HTTPException(status_code=401, detail="Google rejected this sign-in token. Check that the frontend and backend use the same Client ID, then retry.")
+    except Exception as error:
+        print(f"Google credential verification failed: {type(error).__name__}")
+        raise HTTPException(status_code=502, detail="Could not reach Google to verify sign-in. Check the backend connection and try again.")
+
+    email = identity.get("email", "").strip().lower()
+    google_sub = identity.get("sub")
+    if not email or not google_sub or not identity.get("email_verified"):
+        raise HTTPException(status_code=401, detail="Google did not provide a verified email address.")
+
+    db_user = db.query(User).filter(User.google_sub == google_sub).first()
+    if not db_user:
+        db_user = db.query(User).filter(User.email == email).first()
+        if db_user:
+            db_user.google_sub = google_sub
+        else:
+            db_user = User(email=email, google_sub=google_sub, hashed_password=hash_password(secrets.token_urlsafe(40)))
+            db.add(db_user)
+        db.commit()
+        db.refresh(db_user)
+
+    token_minutes = 30 * 24 * 60 if payload.remember_me else 60
+    token = create_access_token({"sub": db_user.email}, expires_minutes=token_minutes)
     return {"access_token": token, "token_type": "bearer"}
 
 
@@ -75,7 +124,7 @@ def add_job(title: str, company: str, description: str = "", location: str = "",
     job = Job(
         title=title,
         company=company,
-        description=description,
+        description=clean_job_description(description),
         location=location,
         user_id=current_user.id
     )
@@ -85,17 +134,25 @@ def add_job(title: str, company: str, description: str = "", location: str = "",
     return {"message": "Job added successfully", "job_id": job.id}
 
 @app.get("/jobs")
-
-def get_jobs(db: Session = Depends(get_db), current_user=Depends(get_current_user), search: str = ""):
+def get_jobs(
+    db: Session = Depends(get_db),
+    search: str = "",
+    offset: int = Query(0, ge=0),
+    limit: int = Query(50, ge=1, le=100),
+):
+    """Browse the shared job catalog without requiring a resume."""
     query = db.query(Job)
 
     if search:
         query = query.filter(
             Job.title.ilike(f"%{search}%") |
-            Job.company.ilike(f"%{search}%")
+            Job.company.ilike(f"%{search}%") |
+            Job.description.ilike(f"%{search}%")
         )
 
-    jobs = query.all()
+    jobs = query.order_by(Job.created_at.desc(), Job.id.desc()).offset(offset).limit(limit).all()
+    for job in jobs:
+        job.description = clean_job_description(job.description)
     return jobs
 
 @app.post("/resume/upload")
@@ -143,7 +200,13 @@ def resume_upload(file: UploadFile = File(...), db: Session = Depends(get_db), c
 
 
 @app.get("/jobs/recommended", response_model=List[JobMatchResponse])
-def recommended_jobs(search = "", db: Session = Depends(get_db), current_user = Depends(get_current_user)):
+def recommended_jobs(
+    search: str = "",
+    offset: int = Query(0, ge=0),
+    limit: int = Query(50, ge=1, le=100),
+    db: Session = Depends(get_db),
+    current_user=Depends(get_current_user),
+):
     if not current_user.resume_text:
         raise HTTPException(status_code=400, detail="Resume not uploaded")
 
@@ -169,12 +232,15 @@ def recommended_jobs(search = "", db: Session = Depends(get_db), current_user = 
             "id": job.id,
             "title": job.title,
             "company": job.company,
+            "description": clean_job_description(job.description),
+            "location": job.location,
             "match_score": score,
             "apply_url": job.apply_url,  # ← ADD THIS
             "application_type": job.application_type  # ← ADD THIS
         })
 
-    return sorted(results, key=lambda x: x["match_score"], reverse=True)
+    ranked = sorted(results, key=lambda x: x["match_score"], reverse=True)
+    return ranked[offset:offset + limit]
 
 @app.post("/easy/apply")
 def easy_apply(job_id: int, db: Session = Depends(get_db), current_user = Depends(get_current_user)):
@@ -236,6 +302,7 @@ def get_applications(
             "job_id": app.job_id,
             "job_title": app.job.title,
             "company": app.job.company,
+            "apply_url": app.job.apply_url,
             "status": app.status,
             "applied_at": app.applied_at
         })

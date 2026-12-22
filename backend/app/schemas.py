@@ -1,5 +1,6 @@
 from pydantic import BaseModel, EmailStr
 from datetime import datetime
+from typing import Optional
 
 class UserCreate(BaseModel):
     email: EmailStr
@@ -14,6 +15,8 @@ class JobMatchResponse(BaseModel):
     id: int
     title: str
     company: str
+    description: Optional[str] = None
+    location: Optional[str] = None
     match_score: float
     apply_url: str = None
     application_type: str = None
@@ -23,6 +26,7 @@ class ApplicationResponse(BaseModel):
     job_id: int
     job_title: str
     company: str
+    apply_url: Optional[str] = None
     status: str
     applied_at: datetime
 

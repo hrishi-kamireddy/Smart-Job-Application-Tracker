@@ -5,11 +5,14 @@ import { useNavigate } from "react-router-dom";
 import toast from 'react-hot-toast'
 
 export default function Dashboard() {
+  const pageSize = 50;
   const [jobs, setJobs] = useState([]);
   const [resumeFile, setResumeFile] = useState(null);
   const [resumeUploaded, setResumeUploaded] = useState(false);
+  const [showAllJobs, setShowAllJobs] = useState(false);
   const [appliedJobIds, setAppliedJobIds] = useState(new Set());
   const [search, setSearch] = useState("");
+  const [page, setPage] = useState(0);
   const [loading, setLoading] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
@@ -19,10 +22,11 @@ export default function Dashboard() {
   const { isAuthenticated, logout } = useAuth();
   const navigate = useNavigate();
 
-  const fetchJobs = (query = "") => {
+  const fetchJobs = (query = "", useResumeMatches = resumeUploaded, offset = page * pageSize) => {
     setLoading(true);
-    api
-      .get(`/jobs/recommended?search=${query}`)
+    api.get(useResumeMatches
+      ? `/jobs/recommended?search=${encodeURIComponent(query)}&offset=${offset}&limit=${pageSize}`
+      : `/jobs?search=${encodeURIComponent(query)}&offset=${offset}&limit=${pageSize}`)
       .then((res) => {
         setJobs(res.data);
         setLoading(false);
@@ -62,10 +66,8 @@ export default function Dashboard() {
             uploadedAt: res.data.created_at || new Date().toISOString()
           });
           setResumeFilename(res.data.resume_filename || "Resume.pdf");
-          fetchJobs();
-          fetchApplications();
-        } else {
         }
+        fetchApplications();
       })
       .catch((err) => {
         console.error("Error fetching user info:", err);
@@ -77,14 +79,14 @@ export default function Dashboard() {
   }, [isAuthenticated]);
 
   useEffect(() => {
-    if (resumeUploaded && !showUploadCard) {
+    if (isAuthenticated && !showUploadCard) {
       const timeoutId = setTimeout(() => {
-        fetchJobs(search);
+        fetchJobs(search, resumeUploaded && !showAllJobs, page * pageSize);
       }, 500);
 
       return () => clearTimeout(timeoutId);
     }
-  }, [search, resumeUploaded, showUploadCard]);
+  }, [search, resumeUploaded, showAllJobs, showUploadCard, isAuthenticated, page]);
 
   const handleDragOver = (e) => {
     e.preventDefault();
@@ -136,8 +138,9 @@ export default function Dashboard() {
         setIsAnalyzing(false);
         toast.success("Resume uploaded successfully!", { id: toastId });
         setResumeUploaded(true);
+        setShowAllJobs(false);
         setShowUploadCard(false);
-        fetchJobs();
+        setPage(0);
         fetchApplications();
 
         // Refresh user info to get new resume data
@@ -156,37 +159,18 @@ export default function Dashboard() {
     }
   };
 
-  const handleEasyApply = async (job) => {
-
-    // Check if already applied
+  const handleMarkApplied = async (job) => {
     if (appliedJobIds.has(job.id)) {
-        toast.error("You've already applied to this job!"); //
-        return;
+      return;
     }
 
     try {
-      // If job has an external application URL, open it
-      if (job.apply_url) {
-        // Open the company's career page in a new tab
-        window.open(job.apply_url, '_blank');
-        const toastId = toast.loading("Tracking application...");
-
-        // Still track the application in our database
-        await api.post(`/easy/apply?job_id=${job.id}`);
-
-        toast.success("Application page opened! Complete it in the new tab.", { id: toastId });
-        setAppliedJobIds((prev) => new Set(prev).add(job.id));
-      }
-      // Fallback: just track in database (for jobs without apply_url)
-      else {
-        const toastId = toast.loading("Submitting application...");
-        const res = await api.post(`/easy/apply?job_id=${job.id}`);
-        toast.success(res.data.message || "Application tracked!", { id: toastId });
-        setAppliedJobIds((prev) => new Set(prev).add(job.id));
-      }
+      await api.post(`/easy/apply?job_id=${job.id}`);
+      setAppliedJobIds((previous) => new Set(previous).add(job.id));
+      toast.success("Marked as applied. You can update its status in My Applications.");
     } catch (err) {
       console.error(err);
-      toast.error(err.response?.data?.detail || "Failed to apply");
+      toast.error(err.response?.data?.detail || "Couldn't update application status");
     }
   };
 
@@ -216,15 +200,19 @@ export default function Dashboard() {
   };
 
   return (
-    <div style={{
+    <div className="dashboard-page" style={{
       minHeight: "100vh",
       padding: "20px",
       color: "white"
     }}>
       <div style={{ maxWidth: "1200px", margin: "0 auto" }}>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "40px" }}>
+        <div className="dashboard-header" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "40px" }}>
           <h1 style={{ fontSize: "32px", fontWeight: "700" }}>Dashboard</h1>
           <div style={{ display: "flex", gap: "15px" }}>
+            <button
+              onClick={() => navigate("/")}
+              style={{ padding: "10px 20px", background: "transparent", border: "2px solid rgba(107, 70, 193, 0.5)", borderRadius: "8px", color: "white", fontWeight: "600", cursor: "pointer" }}
+            >Home</button>
             <button
               onClick={() => navigate("/applications")}
               style={{
@@ -357,6 +345,7 @@ export default function Dashboard() {
               )}
 
               <div
+                className="resume-drop"
                 onDragOver={handleDragOver}
                 onDragLeave={handleDragLeave}
                 onDrop={handleDrop}
@@ -458,6 +447,10 @@ export default function Dashboard() {
                     style={{ display: "none" }}
                   />
                 </label>
+                {!resumeUploaded && <button
+                  onClick={() => document.getElementById("job-list")?.scrollIntoView({ behavior: "smooth" })}
+                  style={{ display: "block", margin: "18px auto 0", background: "transparent", border: "none", color: "#c4b5fd", cursor: "pointer", fontSize: "14px" }}
+                >Skip for now and browse jobs ↓</button>}
 
                 <style>
                   {`
@@ -473,13 +466,18 @@ export default function Dashboard() {
         )}
 
         {/* Recommended Jobs Section */}
-        {resumeUploaded && !showUploadCard && (
-          <div>
+        {!showUploadCard && (
+          <div id="job-list">
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "20px" }}>
-              <h2 style={{ fontSize: "24px", fontWeight: "600" }}>Recommended Jobs</h2>
-              <button
-                onClick={handleReplaceResume}
-                style={{
+              <h2 style={{ fontSize: "24px", fontWeight: "600" }}>{resumeUploaded && !showAllJobs ? "Recommended Jobs" : "All Jobs"}</h2>
+              <div style={{ display: "flex", gap: "12px", flexWrap: "wrap" }}>
+                {resumeUploaded && <button
+                  onClick={() => { setShowAllJobs((current) => !current); setPage(0); }}
+                  style={{ padding: "10px 20px", background: "transparent", border: "2px solid rgba(107, 70, 193, 0.5)", borderRadius: "8px", color: "white", fontWeight: "600", cursor: "pointer" }}
+                >{showAllJobs ? "Show Recommended Jobs" : "Browse All Jobs"}</button>}
+                {resumeUploaded && <button
+                  onClick={handleReplaceResume}
+                  style={{
                   padding: "10px 20px",
                   background: "transparent",
                   border: "2px solid rgba(107, 70, 193, 0.5)",
@@ -488,9 +486,10 @@ export default function Dashboard() {
                   fontWeight: "600",
                   cursor: "pointer"
                 }}
-              >
-                Upload New Resume
-              </button>
+                >
+                  Upload New Resume
+                </button>}
+              </div>
             </div>
 
             {/* Search Bar */}
@@ -499,7 +498,7 @@ export default function Dashboard() {
                 type="text"
                 placeholder="Search by title, company, or keywords..."
                 value={search}
-                onChange={(e) => setSearch(e.target.value)}
+                onChange={(e) => { setSearch(e.target.value); setPage(0); }}
                 style={{
                   width: "100%",
                   padding: "14px 20px",
@@ -522,10 +521,11 @@ export default function Dashboard() {
             {!loading && jobs.length > 0 && (
               <div>
                 <p style={{ color: "rgba(255,255,255,0.5)", marginBottom: "20px", fontSize: "14px" }}>
-                  Found {jobs.length} job{jobs.length !== 1 ? "s" : ""} matching your profile
+                  {resumeUploaded && !showAllJobs ? "Recommended matches" : "All available jobs"} · page {page + 1} · {jobs.length} listing{jobs.length !== 1 ? "s" : ""}
                 </p>
+                <p className="job-action-hint">Open a posting to apply. Mark it as applied only after you submit an application.</p>
                 {jobs.map((job) => (
-                  <div
+                  <div className="job-card"
                     key={job.id}
                     style={{
                       marginBottom: "20px",
@@ -540,7 +540,9 @@ export default function Dashboard() {
                       <strong style={{ fontSize: "20px", color: "white" }}>{job.title}</strong>
                       <span style={{ color: "rgba(255,255,255,0.5)", marginLeft: "12px" }}>— {job.company}</span>
                     </div>
-                    <div style={{ marginBottom: "15px" }}>
+                    {job.location && <p style={{ color: "rgba(255,255,255,0.55)", margin: "0 0 12px" }}>{job.location}</p>}
+                    {job.description && <p className="job-description" style={{ color: "rgba(255,255,255,0.7)", lineHeight: 1.55, margin: "0 0 18px" }}>{job.description.length > 650 ? `${job.description.slice(0, 650)}…` : job.description}</p>}
+                    {job.match_score != null && <div style={{ marginBottom: "15px" }}>
                       <span
                         style={{
                           backgroundColor: job.match_score >= 70 ? "#10b981" : job.match_score >= 40 ? "#f59e0b" : "#ef4444",
@@ -553,29 +555,29 @@ export default function Dashboard() {
                       >
                         {job.match_score}% Match
                       </span>
-                    </div>
+                    </div>}
+                    <div className="job-actions">
+                    {job.apply_url && <a className="job-apply-link" href={job.apply_url} target="_blank" rel="noreferrer">View &amp; apply <span aria-hidden="true">→</span></a>}
                     <button
-                      onClick={() => handleEasyApply(job)}
+                      className="button-secondary"
+                      onClick={() => handleMarkApplied(job)}
                       disabled={appliedJobIds.has(job.id)}
-                      style={{
-                        padding: "10px 24px",
-                        background: appliedJobIds.has(job.id)
-                          ? "rgba(107, 70, 193, 0.3)"
-                          : "linear-gradient(135deg, #6b46c1 0%, #4c1d95 100%)",
-                        color: "white",
-                        border: "none",
-                        borderRadius: "8px",
-                        fontWeight: "600",
-                        cursor: appliedJobIds.has(job.id) ? "not-allowed" : "pointer",
-                        opacity: appliedJobIds.has(job.id) ? 0.6 : 1
-                      }}
+                      style={{ padding: "10px 15px", fontSize: "13px", opacity: appliedJobIds.has(job.id) ? 0.6 : 1 }}
                     >
-                      {appliedJobIds.has(job.id) ? "✓ Applied" : "Easy Apply"}
+                      {appliedJobIds.has(job.id) ? "✓ Applied" : "Mark as applied"}
                     </button>
+                    </div>
                   </div>
                 ))}
               </div>
             )}
+            <div style={{ display: "flex", justifyContent: "center", gap: "12px", marginTop: "28px" }}>
+              <button disabled={page === 0 || loading} onClick={() => setPage((current) => current - 1)} style={{ padding: "9px 18px", background: "transparent", border: "1px solid rgba(107,70,193,.5)", borderRadius: "8px", color: "white", cursor: page === 0 ? "not-allowed" : "pointer", opacity: page === 0 ? 0.45 : 1 }}>Previous</button>
+              <button disabled={jobs.length < pageSize || loading} onClick={() => setPage((current) => current + 1)} style={{ padding: "9px 18px", background: "transparent", border: "1px solid rgba(107,70,193,.5)", borderRadius: "8px", color: "white", cursor: jobs.length < pageSize ? "not-allowed" : "pointer", opacity: jobs.length < pageSize ? 0.45 : 1 }}>Next</button>
+            </div>
+            <p style={{ color: "rgba(255,255,255,0.4)", fontSize: "12px", marginTop: "24px" }}>
+              Listings provided by <a href="https://www.arbeitnow.com/" target="_blank" rel="noreferrer" style={{ color: "#a78bfa" }}>Arbeitnow</a>, <a href="https://remoteok.com/" target="_blank" rel="noreferrer" style={{ color: "#a78bfa" }}>Remote OK</a>, <a href="https://jobseveryhour.com/" target="_blank" rel="noreferrer" style={{ color: "#a78bfa" }}>Jobs Every Hour</a>, <a href="https://www.amazon.jobs/en/search" target="_blank" rel="noreferrer" style={{ color: "#a78bfa" }}>Amazon Jobs</a>, and <a href="https://apply.careers.microsoft.com/" target="_blank" rel="noreferrer" style={{ color: "#a78bfa" }}>Microsoft Careers</a>.
+            </p>
           </div>
         )}
       </div>

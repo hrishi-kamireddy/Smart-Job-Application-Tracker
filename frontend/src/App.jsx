@@ -1,4 +1,4 @@
-import { BrowserRouter, Routes, Route } from "react-router-dom";
+import { BrowserRouter, Routes, Route, useLocation } from "react-router-dom";
 import Home from "./pages/Home";
 import Login from "./auth/Login";
 import Signup from "./auth/Signup";
@@ -10,34 +10,19 @@ import { Toaster } from "react-hot-toast" //new
 export default function App() {
   return (
     <AuthProvider>
-      <div style={{
-        position: "fixed",
-        top: 0,
-        left: 0,
-        right: 0,
-        bottom: 0,
-        width: "100vw",
-        height: "100vh",
-        overflow: "auto",
-        background: "linear-gradient(135deg, #0f0c29 0%, #302b63 50%, #24243e 100%)",
-      }}>
+      <div className="app-shell">
         <BrowserRouter>
-          <Routes>
-            <Route path="/" element={<Home />} />
-            <Route path="/login" element={<Login />} />
-            <Route path="/signup" element={<Signup />} />
-            <Route path="/dashboard" element={<Dashboard />} />
-            <Route path="/applications" element={<Applications />} />
-          </Routes>
+          <AnimatedRoutes />
         </BrowserRouter>
         <Toaster
           position="top-right"
           toastOptions={{
             duration: 3000,
             style: {
-              background: '#1f1f2e',
+              background: '#14141f',
               color: '#fff',
-              border: '1px solid rgba(107, 70, 193, 0.5)',
+              border: '1px solid rgba(255, 255, 255, 0.1)',
+              boxShadow: '0 12px 40px rgba(0,0,0,.35)',
             },
             success: {
               iconTheme: {
@@ -55,5 +40,22 @@ export default function App() {
         />
       </div>
     </AuthProvider>
+  );
+}
+
+function AnimatedRoutes() {
+  const location = useLocation();
+  return (
+    <main className="route-stage">
+      <div key={location.pathname} className="route-transition">
+        <Routes location={location}>
+          <Route path="/" element={<Home />} />
+          <Route path="/login" element={<Login />} />
+          <Route path="/signup" element={<Signup />} />
+          <Route path="/dashboard" element={<Dashboard />} />
+          <Route path="/applications" element={<Applications />} />
+        </Routes>
+      </div>
+    </main>
   );
 }

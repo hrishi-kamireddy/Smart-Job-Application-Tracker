@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import api from "../api/axios";
 import { useAuth } from "../context/AuthContext";
 import { useNavigate } from "react-router-dom";
@@ -8,6 +8,8 @@ export default function Applications() {
   const [applications, setApplications] = useState([]);
   const [loading, setLoading] = useState(true);
   const [editingStatusId, setEditingStatusId] = useState(null);
+  const [searchTerm, setSearchTerm] = useState("");
+  const [statusFilter, setStatusFilter] = useState("all");
   const { isAuthenticated, logout } = useAuth();
   const navigate = useNavigate();
 
@@ -92,14 +94,27 @@ export default function Applications() {
     "rejected"
   ];
 
+  const filteredApplications = useMemo(() => {
+    const query = searchTerm.trim().toLowerCase();
+    return applications.filter((app) => {
+      const status = (app.status || "").toLowerCase();
+      const statusMatches = statusFilter === "all"
+        || status === statusFilter
+        || (statusFilter === "approved" && status === "accepted");
+      const text = [app.job_title, app.company, status, status === "accepted" ? "approved" : ""]
+        .filter(Boolean).join(" ").toLowerCase();
+      return statusMatches && (!query || text.includes(query));
+    });
+  }, [applications, searchTerm, statusFilter]);
+
   return (
-    <div style={{
+    <div className="applications-page" style={{
       minHeight: "100vh",
       padding: "20px",
       color: "white"
     }}>
       <div style={{ maxWidth: "1200px", margin: "0 auto" }}>
-        <div style={{
+        <div className="applications-header" style={{
           display: "flex",
           justifyContent: "space-between",
           alignItems: "center",
@@ -107,6 +122,10 @@ export default function Applications() {
         }}>
           <h1 style={{ fontSize: "32px", fontWeight: "700" }}>My Applications</h1>
           <div style={{ display: "flex", gap: "15px" }}>
+            <button
+              onClick={() => navigate("/")}
+              style={{ padding: "10px 20px", background: "transparent", border: "2px solid rgba(107, 70, 193, 0.5)", borderRadius: "8px", color: "white", fontWeight: "600", cursor: "pointer" }}
+            >Home</button>
             <button
               onClick={() => navigate("/dashboard")}
               style={{
@@ -189,17 +208,35 @@ export default function Applications() {
 
         {!loading && applications.length > 0 && (
           <div>
-            <p style={{
-              color: "rgba(255,255,255,0.5)",
-              marginBottom: "30px",
-              fontSize: "14px"
-            }}>
-              You have applied to {applications.length} job{applications.length !== 1 ? "s" : ""}
-            </p>
+            <div className="applications-tools">
+              <label className="applications-search-wrap">
+                <span aria-hidden="true">⌕</span>
+                <input
+                  type="search"
+                  value={searchTerm}
+                  onChange={(event) => setSearchTerm(event.target.value)}
+                  placeholder="Search jobs, companies, or status…"
+                  aria-label="Search applications by job, company, or status"
+                />
+              </label>
+              <label className="applications-filter-wrap">
+                <span>Status</span>
+                <select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)} aria-label="Filter applications by status">
+                  <option value="all">All statuses</option>
+                  <option value="applied">Applied</option>
+                  <option value="interview">Interview</option>
+                  <option value="rejected">Rejected</option>
+                  <option value="approved">Approved</option>
+                </select>
+              </label>
+              <p className="applications-result-count">
+                Showing {filteredApplications.length} of {applications.length} application{applications.length !== 1 ? "s" : ""}
+              </p>
+            </div>
 
-            <div style={{ display: "grid", gap: "20px" }}>
-              {applications.map((app) => (
-                <div
+            {filteredApplications.length ? <div style={{ display: "grid", gap: "20px" }}>
+              {filteredApplications.map((app) => (
+                <div className="application-card"
                   key={app.application_id}
                   style={{
                     padding: "24px",
@@ -325,26 +362,11 @@ export default function Applications() {
                     >
                       Update Status
                     </button>
-                    <button
-                      style={{
-                        padding: "10px 20px",
-                        fontSize: "14px",
-                        background: "transparent",
-                        border: "2px solid rgba(107, 70, 193, 0.5)",
-                        borderRadius: "8px",
-                        color: "rgba(255,255,255,0.6)",
-                        fontWeight: "600",
-                        cursor: "not-allowed",
-                        opacity: 0.5
-                      }}
-                      disabled
-                    >
-                      View Details (Coming Soon)
-                    </button>
+                    {app.apply_url && <a className="application-view-link" href={app.apply_url} target="_blank" rel="noreferrer">View job posting <span aria-hidden="true">→</span></a>}
                   </div>
                 </div>
               ))}
-            </div>
+            </div> : <div className="applications-no-results">No applications match those filters. Try another search or status.</div>}
           </div>
         )}
       </div>

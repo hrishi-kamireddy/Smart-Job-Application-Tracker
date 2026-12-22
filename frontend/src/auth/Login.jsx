@@ -1,121 +1,95 @@
-import { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useEffect, useRef, useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
-import toast from "react-hot-toast"
+import toast from "react-hot-toast";
 
 export default function Login() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const { login } = useAuth();
+  const [rememberMe, setRememberMe] = useState(false);
+  const rememberMeRef = useRef(rememberMe);
+  const googleButtonRef = useRef(null);
+  const { login, loginWithGoogle } = useAuth();
   const navigate = useNavigate();
+  const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID;
 
-  const handleSubmit = async (e) => {
-    e.preventDefault();
+  rememberMeRef.current = rememberMe;
+
+  useEffect(() => {
+    if (!googleClientId || !googleButtonRef.current) return;
+
+    const renderGoogleButton = () => {
+      if (!window.google?.accounts?.id || !googleButtonRef.current) return;
+      window.google.accounts.id.initialize({
+        client_id: googleClientId,
+        callback: async ({ credential }) => {
+          try {
+            await loginWithGoogle(credential, rememberMeRef.current);
+            navigate("/");
+          } catch (error) {
+            toast.error(error.response?.data?.detail || "Google sign-in failed. Please try again.");
+          }
+        },
+      });
+      googleButtonRef.current.replaceChildren();
+      window.google.accounts.id.renderButton(googleButtonRef.current, {
+        theme: "outline", size: "large", shape: "rect", text: "continue_with", width: 340,
+      });
+    };
+
+    if (window.google?.accounts?.id) {
+      renderGoogleButton();
+    } else {
+      let script = document.getElementById("google-identity-services");
+      if (!script) {
+        script = document.createElement("script");
+        script.id = "google-identity-services";
+        script.src = "https://accounts.google.com/gsi/client";
+        script.async = true;
+        script.defer = true;
+        document.head.appendChild(script);
+      }
+      script.addEventListener("load", renderGoogleButton, { once: true });
+    }
+  }, [googleClientId, loginWithGoogle, navigate]);
+
+  const handleSubmit = async (event) => {
+    event.preventDefault();
     try {
-      await login(email, password);
-      navigate("/dashboard");
-    } catch (err) {
-      console.error("Login error:", err);
-      toast.error("Invalid credentials");
+      await login(email, password, rememberMe);
+      navigate("/");
+    } catch (error) {
+      console.error("Login error:", error);
+      toast.error(error.response?.data?.detail || "We couldn't log you in. Please try again.");
     }
   };
 
   return (
-    <div style={{
-      display: "flex",
-      justifyContent: "center",
-      alignItems: "center",
-      minHeight: "100vh",
-      padding: "20px"
-    }}>
-      <div style={{
-        background: "rgba(255, 255, 255, 0.95)",
-        backdropFilter: "blur(10px)",
-        borderRadius: "16px",
-        padding: "40px",
-        width: "100%",
-        maxWidth: "400px",
-        boxShadow: "0 8px 32px rgba(0, 0, 0, 0.3)",
-      }}>
-        <h2 style={{ marginBottom: "30px", textAlign: "center", color: "#1a1a1a" }}>
-          Welcome Back
-        </h2>
-        <form onSubmit={handleSubmit}>
-          <div style={{ marginBottom: "20px" }}>
-            <input
-              type="email"
-              placeholder="Email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              required
-              style={{
-                width: "100%",
-                padding: "12px",
-                fontSize: "16px",
-                border: "1px solid #e0e0e0",
-                borderRadius: "8px",
-                backgroundColor: "white",
-              }}
-            />
-          </div>
-          <div style={{ marginBottom: "20px" }}>
-            <input
-              type="password"
-              placeholder="Password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              required
-              style={{
-                width: "100%",
-                padding: "12px",
-                fontSize: "16px",
-                border: "1px solid #e0e0e0",
-                borderRadius: "8px",
-                backgroundColor: "white",
-              }}
-            />
-          </div>
-          <button
-            type="submit"
-            style={{
-              width: "100%",
-              padding: "14px",
-              fontSize: "16px",
-              fontWeight: "600",
-              background: "linear-gradient(135deg, #667eea 0%, #764ba2 100%)",
-              color: "white",
-              border: "none",
-              borderRadius: "8px",
-              cursor: "pointer",
-              boxShadow: "0 4px 15px rgba(102, 126, 234, 0.4)",
-              transition: "all 0.3s ease",
-            }}
-            onMouseOver={(e) => {
-              e.target.style.transform = "translateY(-2px)";
-              e.target.style.boxShadow = "0 6px 20px rgba(102, 126, 234, 0.6)";
-            }}
-            onMouseOut={(e) => {
-              e.target.style.transform = "translateY(0)";
-              e.target.style.boxShadow = "0 4px 15px rgba(102, 126, 234, 0.4)";
-            }}
-          >
-            Login
-          </button>
+    <main className="auth-page">
+      <section className="auth-card">
+        <Link className="auth-back" to="/">← Back to home</Link>
+        <div className="brand-mark" aria-hidden="true">✦</div>
+        <h1>Welcome back.</h1>
+        <p className="auth-subtitle">Sign in and pick up your search where you left off.</p>
+        <form className="auth-form" onSubmit={handleSubmit}>
+          <label>Email address
+            <input type="email" placeholder="you@example.com" value={email} onChange={(event) => setEmail(event.target.value)} autoComplete="email" required />
+          </label>
+          <label>Password
+            <input type="password" placeholder="Enter your password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="current-password" required />
+          </label>
+          <label className="remember-me">
+            <input type="checkbox" checked={rememberMe} onChange={(event) => setRememberMe(event.target.checked)} />
+            <span>Remember me for 30 days</span>
+          </label>
+          <button className="button-primary" type="submit">Log in <span aria-hidden="true">→</span></button>
         </form>
-        <p style={{ marginTop: "24px", textAlign: "center", color: "#666" }}>
-          Don't have an account?{" "}
-          <a
-            href="/signup"
-            style={{
-              color: "#667eea",
-              textDecoration: "none",
-              fontWeight: "600"
-            }}
-          >
-            Sign up here
-          </a>
-        </p>
-      </div>
-    </div>
+        {googleClientId && <div className="google-login-section">
+          <div className="login-divider"><span>or continue with</span></div>
+          <div className="google-signin-button" ref={googleButtonRef} />
+        </div>}
+        <p className="auth-footer">New to JobTrack AI? <Link to="/signup">Create an account</Link></p>
+      </section>
+    </main>
   );
 }

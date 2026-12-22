@@ -1,19 +1,29 @@
-# Python virtual environments
+# Python
 venv/
 .venv/
 env/
 __pycache__/
-*.pyc
+*.py[cod]
 
-# Node modules (The heavy stuff)
+# Node
 node_modules/
 dist/
 build/
 
-# Local databases and secrets
-*.db
+# Environment files and credentials
 .env
+.env.*
+!.env.example
+client_secret*.json
+credentials*.json
+service-account*.json
 
-# OS generated files
+# Local databases
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+
+# OS files
 .DS_Store
 Thumbs.db
