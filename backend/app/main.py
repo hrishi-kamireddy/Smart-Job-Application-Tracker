@@ -2,6 +2,7 @@ import os
 import secrets
 import hashlib
 import json
+import re
 import time
 from collections import defaultdict, deque
 from datetime import datetime, timedelta
@@ -273,6 +274,11 @@ def resume_upload(request: Request, file: UploadFile = File(...), db: Session = 
     user_in_db = db.query(User).filter(User.id == current_user.id).first()
     if not user_in_db:
         raise HTTPException(status_code=404, detail="User not found")
+
+    normalized_text = re.sub(r"\s+", " ", text).strip().casefold()
+    existing_resumes = db.query(Resume.resume_text).filter(Resume.user_id == user_in_db.id).yield_per(50)
+    if any(re.sub(r"\s+", " ", saved_text or "").strip().casefold() == normalized_text for (saved_text,) in existing_resumes):
+        raise HTTPException(status_code=409, detail="This resume has already been submitted.")
 
     # Extract data
     skills_list = extract_skills(text)
