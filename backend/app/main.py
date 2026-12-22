@@ -1,6 +1,8 @@
 import os
 import secrets
-import heapq
+import hashlib
+import json
+from datetime import datetime, timedelta
 from fastapi import FastAPI, HTTPException, Depends, UploadFile, File, Query, Form
 from pydantic import BaseModel
 from .database import SessionLocal
@@ -8,7 +10,7 @@ from .description import clean_job_description
 from .models import User, Job
 from .auth import hash_password, verify_password, create_access_token, get_current_user
 from sqlalchemy.orm import Session
-from sqlalchemy import inspect, text
+from sqlalchemy import inspect, text, func
 from .database import engine, Base
 import fitz
 from .matching import extract_keywords, keyword_overlap, match_score_calculation
@@ -28,9 +30,17 @@ app.add_middleware(
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["*"],
 )
-if inspect(engine).has_table("users") and "google_sub" not in {column["name"] for column in inspect(engine).get_columns("users")}:
+if inspect(engine).has_table("users"):
+    user_columns = {column["name"] for column in inspect(engine).get_columns("users")}
     with engine.begin() as connection:
-        connection.execute(text("ALTER TABLE users ADD COLUMN google_sub VARCHAR"))
+        if "google_sub" not in user_columns:
+            connection.execute(text("ALTER TABLE users ADD COLUMN google_sub VARCHAR"))
+        if "recommended_cache" not in user_columns:
+            connection.execute(text("ALTER TABLE users ADD COLUMN recommended_cache JSON"))
+        if "recommended_cache_key" not in user_columns:
+            connection.execute(text("ALTER TABLE users ADD COLUMN recommended_cache_key VARCHAR"))
+        if "recommended_cache_updated_at" not in user_columns:
+            connection.execute(text("ALTER TABLE users ADD COLUMN recommended_cache_updated_at TIMESTAMP"))
         connection.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_users_google_sub ON users (google_sub)"))
 Base.metadata.create_all(bind=engine)
 
@@ -211,33 +221,51 @@ def recommended_jobs(
     if not current_user.resume_text:
         raise HTTPException(status_code=400, detail="Resume not uploaded")
 
+    normalized_search = search.strip()
     query = db.query(Job)
 
-    if search:
+    if normalized_search:
         query = query.filter(
-            Job.title.ilike(f"%{search}%") |
-            Job.company.ilike(f"%{search}%") |
-            Job.description.ilike(f"%{search}%")
+            Job.title.ilike(f"%{normalized_search}%") |
+            Job.company.ilike(f"%{normalized_search}%") |
+            Job.description.ilike(f"%{normalized_search}%")
         )
 
-    resume_keywords = extract_keywords(current_user.resume_text)
-    resume_skills = set(current_user.skills or [])
-    results = []
-    keep_count = offset + limit
+    latest_job_id = db.query(func.max(Job.id)).scalar()
+    resume_fingerprint = hashlib.sha256((current_user.resume_text or "").encode("utf-8")).hexdigest()
+    cache_key = hashlib.sha256(json.dumps({
+        "resume": resume_fingerprint,
+        "skills": sorted(current_user.skills or []),
+        "search": normalized_search.casefold(),
+        "latest_job_id": latest_job_id,
+    }, sort_keys=True).encode("utf-8")).hexdigest()
 
-    for job in query.yield_per(250):
-        score = match_score_calculation(current_user, job, resume_keywords, resume_skills)
+    cache_is_fresh = (
+        current_user.recommended_cache_key == cache_key
+        and current_user.recommended_cache_updated_at is not None
+        and current_user.recommended_cache_updated_at >= datetime.utcnow() - timedelta(minutes=60)
+        and isinstance(current_user.recommended_cache, list)
+    )
 
-        if score < 5:
-            continue
+    if cache_is_fresh:
+        ranked = current_user.recommended_cache
+    else:
+        resume_keywords = extract_keywords(current_user.resume_text)
+        resume_skills = set(current_user.skills or [])
+        ranked = []
+        for job in query.yield_per(250):
+            score = match_score_calculation(current_user, job, resume_keywords, resume_skills)
+            if score >= 5:
+                ranked.append([job.id, score])
+        ranked.sort(key=lambda item: (-item[1], item[0]))
+        current_user.recommended_cache = ranked
+        current_user.recommended_cache_key = cache_key
+        current_user.recommended_cache_updated_at = datetime.utcnow()
+        db.commit()
 
-        candidate = (score, -job.id, job)
-        if len(results) < keep_count:
-            heapq.heappush(results, candidate)
-        elif candidate[:2] > results[0][:2]:
-            heapq.heapreplace(results, candidate)
-
-    page = sorted(results, key=lambda item: (item[0], item[1]), reverse=True)[offset:offset + limit]
+    page = ranked[offset:offset + limit]
+    page_ids = [item[0] for item in page]
+    jobs_by_id = {job.id: job for job in db.query(Job).filter(Job.id.in_(page_ids)).all()} if page_ids else {}
     return [{
         "id": job.id,
         "title": job.title,
@@ -247,7 +275,7 @@ def recommended_jobs(
         "match_score": score,
         "apply_url": job.apply_url,
         "application_type": job.application_type,
-    } for score, _job_id_sort, job in page]
+    } for job_id, score in page if (job := jobs_by_id.get(job_id)) is not None]
 
 @app.post("/easy/apply")
 def easy_apply(job_id: int, db: Session = Depends(get_db), current_user = Depends(get_current_user)):

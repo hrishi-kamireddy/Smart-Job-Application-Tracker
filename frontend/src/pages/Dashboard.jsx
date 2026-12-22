@@ -80,9 +80,10 @@ export default function Dashboard() {
 
   useEffect(() => {
     if (isAuthenticated && !showUploadCard) {
+      const delay = search ? 350 : 0;
       const timeoutId = setTimeout(() => {
         fetchJobs(search, resumeUploaded && !showAllJobs, page * pageSize);
-      }, 500);
+      }, delay);
 
       return () => clearTimeout(timeoutId);
     }
@@ -134,24 +135,22 @@ export default function Dashboard() {
         },
       });
 
-      setTimeout(() => {
-        setIsAnalyzing(false);
-        toast.success("Resume uploaded successfully!", { id: toastId });
-        setResumeUploaded(true);
-        setShowAllJobs(false);
-        setShowUploadCard(false);
-        setPage(0);
-        fetchApplications();
+      setIsAnalyzing(false);
+      toast.success("Resume uploaded successfully!", { id: toastId });
+      setResumeUploaded(true);
+      setShowAllJobs(false);
+      setShowUploadCard(false);
+      setPage(0);
+      fetchApplications();
 
-        // Refresh user info to get new resume data
-        api.get("/me").then((res) => {
-          setCurrentResumeInfo({
-            skills: res.data.skills || [],
-            education: res.data.education || "Not specified",
-            uploadedAt: new Date().toISOString()
-          });
+      // Refresh user info to get new resume data
+      api.get("/me").then((res) => {
+        setCurrentResumeInfo({
+          skills: res.data.skills || [],
+          education: res.data.education || "Not specified",
+          uploadedAt: new Date().toISOString()
         });
-      }, 1500);
+      });
     } catch (err) {
       console.error(err);
       setIsAnalyzing(false);
@@ -512,7 +511,11 @@ export default function Dashboard() {
               />
             </div>
 
-            {loading && <p style={{ color: "rgba(255,255,255,0.6)" }}>Loading jobs...</p>}
+            {loading && <p role="status" style={{ color: "rgba(255,255,255,0.6)" }}>
+              {resumeUploaded && !showAllJobs
+                ? "Finding matches across the job catalog. The first match can take a little while; we’ll save it so future visits are faster."
+                : "Loading jobs..."}
+            </p>}
 
             {!loading && jobs.length === 0 && (
               <p style={{ color: "rgba(255,255,255,0.6)" }}>No matching jobs found. Try adjusting your search.</p>
