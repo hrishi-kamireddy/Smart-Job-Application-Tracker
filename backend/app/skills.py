@@ -14,6 +14,11 @@ SKILLS = {
 
 import re
 
+_SKILL_MATCHER = re.compile(
+    r"(?<![a-z0-9])(?:" + "|".join(re.escape(skill) for skill in sorted(SKILLS, key=len, reverse=True)) + r")(?![a-z0-9])",
+    re.IGNORECASE,
+)
+
 
 def extract_skills(text: str):
     if not text:
@@ -21,17 +26,7 @@ def extract_skills(text: str):
 
     text_lower = text.lower()
 
-    words = re.findall(r"[a-zA-Z+#]+", text_lower)
-
-    found_skills = set()
-
-    for word in words:
-        if word in SKILLS:
-            found_skills.add(word)
-
-    for skill in SKILLS:
-        if skill in text_lower:
-            found_skills.add(skill)
+    found_skills = {match.group(0).lower() for match in _SKILL_MATCHER.finditer(text_lower)}
 
     special_cases = {
         "node.js": "nodejs",

@@ -1,5 +1,6 @@
 import os
 import secrets
+import heapq
 from fastapi import FastAPI, HTTPException, Depends, UploadFile, File, Query, Form
 from pydantic import BaseModel
 from .database import SessionLocal
@@ -219,28 +220,34 @@ def recommended_jobs(
             Job.description.ilike(f"%{search}%")
         )
 
-    jobs = query.all()
+    resume_keywords = extract_keywords(current_user.resume_text)
+    resume_skills = set(current_user.skills or [])
     results = []
+    keep_count = offset + limit
 
-    for job in jobs:
-        score = match_score_calculation(current_user, job)
+    for job in query.yield_per(250):
+        score = match_score_calculation(current_user, job, resume_keywords, resume_skills)
 
         if score < 5:
             continue
 
-        results.append({
-            "id": job.id,
-            "title": job.title,
-            "company": job.company,
-            "description": clean_job_description(job.description),
-            "location": job.location,
-            "match_score": score,
-            "apply_url": job.apply_url,  # ← ADD THIS
-            "application_type": job.application_type  # ← ADD THIS
-        })
+        candidate = (score, -job.id, job)
+        if len(results) < keep_count:
+            heapq.heappush(results, candidate)
+        elif candidate[:2] > results[0][:2]:
+            heapq.heapreplace(results, candidate)
 
-    ranked = sorted(results, key=lambda x: x["match_score"], reverse=True)
-    return ranked[offset:offset + limit]
+    page = sorted(results, key=lambda item: (item[0], item[1]), reverse=True)[offset:offset + limit]
+    return [{
+        "id": job.id,
+        "title": job.title,
+        "company": job.company,
+        "description": clean_job_description(job.description),
+        "location": job.location,
+        "match_score": score,
+        "apply_url": job.apply_url,
+        "application_type": job.application_type,
+    } for score, _job_id_sort, job in page]
 
 @app.post("/easy/apply")
 def easy_apply(job_id: int, db: Session = Depends(get_db), current_user = Depends(get_current_user)):
