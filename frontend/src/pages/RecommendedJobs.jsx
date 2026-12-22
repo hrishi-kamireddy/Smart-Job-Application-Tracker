@@ -139,7 +139,7 @@ export default function Applications() {
                 transition: "all 0.2s ease"
               }}
             >
-              Back to Dashboard
+              Browse jobs
             </button>
             <button
               onClick={() => { logout(); navigate("/login"); }}
