@@ -10,7 +10,7 @@ from fastapi import FastAPI, HTTPException, Depends, UploadFile, File, Query, Fo
 from pydantic import BaseModel
 from .database import SessionLocal
 from .description import clean_job_description
-from .models import User, Job
+from .models import User, Job, Resume
 from .auth import hash_password, verify_password, create_access_token, get_current_user
 from sqlalchemy.orm import Session
 from sqlalchemy import inspect, text, func
@@ -75,6 +75,8 @@ app.add_middleware(
 if inspect(engine).has_table("users"):
     user_columns = {column["name"] for column in inspect(engine).get_columns("users")}
     with engine.begin() as connection:
+        if "active_resume_id" not in user_columns:
+            connection.execute(text("ALTER TABLE users ADD COLUMN active_resume_id INTEGER"))
         if "google_sub" not in user_columns:
             connection.execute(text("ALTER TABLE users ADD COLUMN google_sub VARCHAR"))
         if "recommended_cache" not in user_columns:
@@ -85,6 +87,35 @@ if inspect(engine).has_table("users"):
             connection.execute(text("ALTER TABLE users ADD COLUMN recommended_cache_updated_at TIMESTAMP"))
         connection.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_users_google_sub ON users (google_sub)"))
 Base.metadata.create_all(bind=engine)
+
+# Preserve resumes already stored in the legacy single-resume user columns.
+with SessionLocal() as migration_db:
+    legacy_users = migration_db.query(User).filter(User.resume_text.isnot(None)).all()
+    for legacy_user in legacy_users:
+        existing_resume = migration_db.query(Resume).filter(
+            Resume.user_id == legacy_user.id,
+            Resume.filename == (legacy_user.resume_filename or "Resume.pdf"),
+            Resume.resume_text == legacy_user.resume_text,
+        ).first()
+        if not existing_resume:
+            migration_db.add(Resume(
+                user_id=legacy_user.id,
+                filename=legacy_user.resume_filename or "Resume.pdf",
+                resume_text=legacy_user.resume_text,
+                skills=legacy_user.skills or [],
+                education=legacy_user.education,
+                work_experience=legacy_user.work_experience,
+                uploaded_at=legacy_user.created_at or datetime.utcnow(),
+            ))
+            migration_db.flush()
+            existing_resume = migration_db.query(Resume).filter(
+                Resume.user_id == legacy_user.id,
+                Resume.filename == (legacy_user.resume_filename or "Resume.pdf"),
+                Resume.resume_text == legacy_user.resume_text,
+            ).first()
+        if legacy_user.active_resume_id is None and existing_resume:
+            legacy_user.active_resume_id = existing_resume.id
+    migration_db.commit()
 
 class Token(BaseModel):
     csrf_token: str
@@ -248,9 +279,24 @@ def resume_upload(request: Request, file: UploadFile = File(...), db: Session = 
     education_list = extract_education(text)
     experience_list = extract_experience(text)
 
-    # Re-uploading the same parsed resume should preserve its recommendations.
+    education = education_list[0] if education_list else "Not specified"
+    experience = experience_list[0] if experience_list else "Not specified"
+    new_resume = Resume(
+        user_id=user_in_db.id,
+        filename=file.filename or "Resume.pdf",
+        resume_text=text,
+        skills=skills_list,
+        education=education,
+        work_experience=experience,
+    )
+    db.add(new_resume)
+    db.flush()
+
+    # The uploaded resume becomes active for recommendations. Re-uploading identical
+    # content keeps server-side recommendations because the cache key is content based.
     resume_changed = user_in_db.resume_text != text or set(user_in_db.skills or []) != set(skills_list)
     user_in_db.resume_text = text
+    user_in_db.active_resume_id = new_resume.id
     if resume_changed:
         user_in_db.recommended_cache = None
         user_in_db.recommended_cache_key = None
@@ -259,35 +305,69 @@ def resume_upload(request: Request, file: UploadFile = File(...), db: Session = 
     # Skills should work as-is (JSON column)
     user_in_db.skills = skills_list
 
-    # Convert education list to string
-    if education_list and len(education_list) > 0:
-        user_in_db.education = education_list[0]
-    else:
-        user_in_db.education = "Not specified"
-
-    # Convert experience list to string
-    if experience_list and len(experience_list) > 0:
-        user_in_db.work_experience = experience_list[0]
-    else:
-        user_in_db.work_experience = "Not specified"
-    user_in_db.resume_filename = file.filename
+    user_in_db.education = education
+    user_in_db.work_experience = experience
+    user_in_db.resume_filename = file.filename or "Resume.pdf"
     db.commit()
     db.refresh(user_in_db)
 
-    return {"message": "Resume uploaded successfully"}
+    db.refresh(new_resume)
+    return {"message": "Resume uploaded successfully", "resume_id": new_resume.id}
 
-@app.delete("/resume")
-def delete_resume(db: Session = Depends(get_db), current_user=Depends(get_current_user)):
-    current_user.resume_text = None
-    current_user.resume_filename = None
-    current_user.skills = []
-    current_user.education = None
-    current_user.work_experience = None
-    current_user.recommended_cache = None
-    current_user.recommended_cache_key = None
-    current_user.recommended_cache_updated_at = None
+@app.get("/resumes")
+def list_resumes(db: Session = Depends(get_db), current_user=Depends(get_current_user)):
+    resumes = db.query(Resume).filter(Resume.user_id == current_user.id).order_by(Resume.uploaded_at.desc(), Resume.id.desc()).all()
+    return [{
+        "id": resume.id,
+        "filename": resume.filename,
+        "skills": resume.skills or [],
+        "education": resume.education or "Not specified",
+        "work_experience": resume.work_experience or "Not specified",
+        "uploaded_at": resume.uploaded_at.isoformat() if resume.uploaded_at else None,
+        "active": resume.id == current_user.active_resume_id,
+    } for resume in resumes]
+
+
+@app.post("/resume/{resume_id}/activate")
+def activate_resume(resume_id: int, db: Session = Depends(get_db), current_user=Depends(get_current_user)):
+    resume = db.query(Resume).filter(Resume.id == resume_id, Resume.user_id == current_user.id).first()
+    if not resume:
+        raise HTTPException(status_code=404, detail="Resume not found")
+    changed = current_user.resume_text != resume.resume_text or set(current_user.skills or []) != set(resume.skills or [])
+    current_user.active_resume_id = resume.id
+    current_user.resume_text = resume.resume_text
+    current_user.resume_filename = resume.filename
+    current_user.skills = resume.skills or []
+    current_user.education = resume.education
+    current_user.work_experience = resume.work_experience
+    if changed:
+        current_user.recommended_cache = None
+        current_user.recommended_cache_key = None
+        current_user.recommended_cache_updated_at = None
     db.commit()
-    return {"message": "Resume data deleted"}
+    return {"message": "Resume selected for recommendations"}
+
+
+@app.delete("/resume/{resume_id}")
+def delete_resume(resume_id: int, db: Session = Depends(get_db), current_user=Depends(get_current_user)):
+    resume = db.query(Resume).filter(Resume.id == resume_id, Resume.user_id == current_user.id).first()
+    if not resume:
+        raise HTTPException(status_code=404, detail="Resume not found")
+    was_active = resume.id == current_user.active_resume_id
+    db.delete(resume)
+    if was_active:
+        replacement = db.query(Resume).filter(Resume.user_id == current_user.id, Resume.id != resume_id).order_by(Resume.uploaded_at.desc(), Resume.id.desc()).first()
+        current_user.resume_text = replacement.resume_text if replacement else None
+        current_user.active_resume_id = replacement.id if replacement else None
+        current_user.resume_filename = replacement.filename if replacement else None
+        current_user.skills = replacement.skills if replacement else []
+        current_user.education = replacement.education if replacement else None
+        current_user.work_experience = replacement.work_experience if replacement else None
+        current_user.recommended_cache = None
+        current_user.recommended_cache_key = None
+        current_user.recommended_cache_updated_at = None
+    db.commit()
+    return {"message": "Resume deleted"}
 
 
 @app.get("/jobs/recommended", response_model=List[JobMatchResponse])

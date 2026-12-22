@@ -9,6 +9,7 @@ export default function Dashboard() {
   const [jobs, setJobs] = useState([]);
   const [resumeFile, setResumeFile] = useState(null);
   const [resumeUploaded, setResumeUploaded] = useState(false);
+  const [savedResumes, setSavedResumes] = useState([]);
   const [showAllJobs, setShowAllJobs] = useState(false);
   const [appliedJobIds, setAppliedJobIds] = useState(new Set());
   const [search, setSearch] = useState("");
@@ -61,6 +62,10 @@ export default function Dashboard() {
       .catch((err) => console.error("Error fetching applications:", err));
   };
 
+  const fetchResumes = () => api.get("/resumes").then((res) => setSavedResumes(res.data)).catch((err) => {
+    console.error("Error fetching saved resumes:", err);
+  });
+
   useEffect(() => {
     if (!isAuthenticated) {
       navigate("/login");
@@ -71,6 +76,7 @@ export default function Dashboard() {
       .get("/me")
       .then((res) => {
         setResumeUploaded(res.data.has_resume);
+        fetchResumes();
 
         if (res.data.has_resume) {
           // Store resume info for display when replacing
@@ -157,14 +163,14 @@ export default function Dashboard() {
       setShowUploadCard(false);
       setPage(0);
       fetchApplications();
-
-      // Refresh user info to get new resume data
+      fetchResumes();
       api.get("/me").then((res) => {
         setCurrentResumeInfo({
           skills: res.data.skills || [],
           education: res.data.education || "Not specified",
           uploadedAt: new Date().toISOString()
         });
+        setResumeFilename(res.data.resume_filename || file.name);
       });
     } catch (err) {
       console.error(err);
@@ -189,7 +195,7 @@ export default function Dashboard() {
   };
 
   const handleReplaceResume = () => {
-    // Fetch fresh resume data before showing the upload card
+    fetchResumes();
     api.get("/me").then((res) => {
       setCurrentResumeInfo({
         skills: res.data.skills || [],
@@ -204,20 +210,45 @@ export default function Dashboard() {
     });
   };
 
-  const handleDeleteResume = async () => {
-    if (!window.confirm("Delete your saved resume and extracted profile data? This cannot be undone.")) return;
+  const handleActivateResume = async (resume) => {
+    if (resume.active) return;
     try {
-      await api.delete("/resume");
+      await api.post(`/resume/${resume.id}/activate`);
       recommendedJobsCache.current.clear();
-      setResumeUploaded(false);
+      setResumeUploaded(true);
       setShowAllJobs(false);
-      setShowUploadCard(false);
-      setCurrentResumeInfo(null);
-      setResumeFilename("Resume.pdf");
+      setResumeFilename(resume.filename);
+      setCurrentResumeInfo({ skills: resume.skills || [], education: resume.education || "Not specified", uploadedAt: resume.uploaded_at });
+      fetchResumes();
       setPage(0);
-      toast.success("Resume data deleted.");
+      toast.success("Resume selected for recommendations.");
     } catch (error) {
-      toast.error(error.response?.data?.detail || "Couldn't delete the saved resume.");
+      toast.error(error.response?.data?.detail || "Couldn't select that resume.");
+    }
+  };
+
+  const handleDeleteResume = async (resume) => {
+    if (!window.confirm(`Delete “${resume.filename}”? This only deletes this resume.`)) return;
+    try {
+      await api.delete(`/resume/${resume.id}`);
+      recommendedJobsCache.current.clear();
+      const refreshed = await api.get("/resumes");
+      setSavedResumes(refreshed.data);
+      const activeResume = refreshed.data.find((item) => item.active);
+      setResumeUploaded(Boolean(activeResume));
+      if (activeResume) {
+        setResumeFilename(activeResume.filename);
+        setCurrentResumeInfo({ skills: activeResume.skills || [], education: activeResume.education || "Not specified", uploadedAt: activeResume.uploaded_at });
+      } else {
+        setCurrentResumeInfo(null);
+        setResumeFilename("Resume.pdf");
+      }
+      setShowUploadCard(false);
+      setShowAllJobs(false);
+      setPage(0);
+      toast.success("Resume deleted.");
+    } catch (error) {
+      toast.error(error.response?.data?.detail || "Couldn't delete that resume.");
     }
   };
 
@@ -285,6 +316,38 @@ export default function Dashboard() {
             marginBottom: showUploadCard ? "40px" : "0"
           }}>
             <div style={{ maxWidth: "900px", width: "100%" }}>
+              {showUploadCard && savedResumes.length > 0 && (
+                <section className="saved-resumes-panel" aria-label="Saved resumes">
+                  <div className="saved-resumes-heading">
+                    <h3>Saved resumes</h3>
+                    <button className="button-secondary" onClick={() => setShowUploadCard(false)} style={{ padding: "8px 14px" }}>Done</button>
+                  </div>
+                  <p className="saved-resumes-hint">Choose which resume to use for job recommendations. Delete resumes one at a time.</p>
+                  <div className="saved-resumes-list">
+                    {savedResumes.map((resume) => (
+                      <div className={`saved-resume-row${resume.active ? " is-active" : ""}`} key={resume.id}>
+                        <button className="saved-resume-select" onClick={() => handleActivateResume(resume)} aria-pressed={resume.active}>
+                          <span className="saved-resume-file">📄 {resume.filename}</span>
+                          <span className="saved-resume-date">Uploaded {formatDate(resume.uploaded_at)}</span>
+                        </button>
+                        {resume.active && <span className="saved-resume-active">Using for matches</span>}
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteResume(resume)}
+                          className="resume-delete-icon"
+                          aria-label={`Delete ${resume.filename}`}
+                          title={`Delete ${resume.filename}`}
+                        >
+                          <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                            <path d="M3 6h18M8 6V4h8v2m3 0-1 14H6L5 6m4 4v6m6-6v6" />
+                          </svg>
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              )}
+
               {showUploadCard && currentResumeInfo && (
                 <div style={{
                   background: "rgba(30, 20, 50, 0.5)",
@@ -293,35 +356,13 @@ export default function Dashboard() {
                   padding: "24px",
                   marginBottom: "30px"
                 }}>
-                  <div style={{
-                    display: "flex",
-                    justifyContent: "space-between",
-                    alignItems: "start",
-                    marginBottom: "20px"
-                  }}>
-                    <div>
-                      <h3 style={{ fontSize: "18px", fontWeight: "600", color: "#a78bfa", marginBottom: "8px" }}>
-                        📄 {resumeFilename}
-                      </h3>
-                      <p style={{ fontSize: "14px", color: "rgba(255,255,255,0.4)", margin: 0 }}>
-                        Uploaded on {formatDate(currentResumeInfo.uploadedAt)}
-                      </p>
-                    </div>
-                    <button
-                      onClick={() => setShowUploadCard(false)}
-                      style={{
-                        padding: "8px 16px",
-                        background: "transparent",
-                        border: "2px solid rgba(107, 70, 193, 0.5)",
-                        borderRadius: "8px",
-                        color: "rgba(255,255,255,0.6)",
-                        fontSize: "14px",
-                        fontWeight: "600",
-                        cursor: "pointer"
-                      }}
-                    >
-                      Cancel
-                    </button>
+                  <div style={{ marginBottom: "20px" }}>
+                    <h3 style={{ fontSize: "18px", fontWeight: "600", color: "#a78bfa", marginBottom: "8px" }}>
+                      📄 {resumeFilename}
+                    </h3>
+                    <p style={{ fontSize: "14px", color: "rgba(255,255,255,0.4)", margin: 0 }}>
+                      Uploaded on {formatDate(currentResumeInfo.uploadedAt)}
+                    </p>
                   </div>
 
                   <div style={{
@@ -520,20 +561,6 @@ export default function Dashboard() {
                 >
                   Upload New Resume
                 </button>}
-                {resumeUploaded && <div className="resume-file-control">
-                  <span className="resume-file-name" title={resumeFilename}>📄 {resumeFilename}</span>
-                  <button
-                    type="button"
-                    onClick={handleDeleteResume}
-                    className="resume-delete-icon"
-                    aria-label={`Delete saved resume ${resumeFilename}`}
-                    title="Delete saved resume"
-                  >
-                    <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                      <path d="M3 6h18M8 6V4h8v2m3 0-1 14H6L5 6m4 4v6m6-6v6" />
-                    </svg>
-                  </button>
-                </div>}
               </div>
             </div>
 

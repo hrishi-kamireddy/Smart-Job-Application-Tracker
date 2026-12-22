@@ -16,6 +16,7 @@ class User(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
     resume_text = Column(Text, nullable=True)
     resume_filename = Column(String, nullable=True)
+    active_resume_id = Column(Integer, nullable=True)
 
     phone = Column(String, nullable=True)
     education = Column(String, nullable=True)
