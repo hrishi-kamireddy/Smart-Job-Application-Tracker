@@ -9,6 +9,8 @@ export default function Dashboard() {
   const [jobs, setJobs] = useState([]);
   const [resumeFile, setResumeFile] = useState(null);
   const [resumeUploaded, setResumeUploaded] = useState(false);
+  const [profileLoaded, setProfileLoaded] = useState(false);
+  const [profileLoadError, setProfileLoadError] = useState("");
   const [savedResumes, setSavedResumes] = useState([]);
   const [showAllJobs, setShowAllJobs] = useState(false);
   const [appliedJobIds, setAppliedJobIds] = useState(new Set());
@@ -16,6 +18,7 @@ export default function Dashboard() {
   const [page, setPage] = useState(0);
   const [loading, setLoading] = useState(false);
   const recommendedJobsCache = useRef(new Map());
+  const jobsRequestId = useRef(0);
   const [isDragging, setIsDragging] = useState(false);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [showUploadCard, setShowUploadCard] = useState(false);
@@ -25,6 +28,7 @@ export default function Dashboard() {
   const navigate = useNavigate();
 
   const fetchJobs = (query = "", useResumeMatches = resumeUploaded, offset = page * pageSize) => {
+    const requestId = ++jobsRequestId.current;
     const cacheKey = `${query.trim().toLowerCase()}::${offset}::${pageSize}`;
     if (useResumeMatches && recommendedJobsCache.current.has(cacheKey)) {
       setJobs(recommendedJobsCache.current.get(cacheKey));
@@ -37,6 +41,7 @@ export default function Dashboard() {
       ? `/jobs/recommended?search=${encodeURIComponent(query)}&offset=${offset}&limit=${pageSize}`
       : `/jobs?search=${encodeURIComponent(query)}&offset=${offset}&limit=${pageSize}`)
       .then((res) => {
+        if (requestId !== jobsRequestId.current) return;
         setJobs(res.data);
         if (useResumeMatches) {
           if (recommendedJobsCache.current.size >= 20) {
@@ -47,6 +52,7 @@ export default function Dashboard() {
         setLoading(false);
       })
       .catch((err) => {
+        if (requestId !== jobsRequestId.current) return;
         console.error("Error fetching jobs:", err);
         setLoading(false);
       });
@@ -76,6 +82,8 @@ export default function Dashboard() {
       .get("/me")
       .then((res) => {
         setResumeUploaded(res.data.has_resume);
+        setProfileLoadError("");
+        setProfileLoaded(true);
         fetchResumes();
 
         if (res.data.has_resume) {
@@ -94,12 +102,14 @@ export default function Dashboard() {
         if (err.response?.status === 401) {
           logout();
           navigate("/login");
+        } else {
+          setProfileLoadError("Couldn't load your saved resume settings. Please refresh and try again.");
         }
       });
   }, [isAuthenticated]);
 
   useEffect(() => {
-    if (isAuthenticated && !showUploadCard) {
+    if (isAuthenticated && profileLoaded && !showUploadCard) {
       const delay = search ? 350 : 0;
       const timeoutId = setTimeout(() => {
         fetchJobs(search, resumeUploaded && !showAllJobs, page * pageSize);
@@ -107,7 +117,7 @@ export default function Dashboard() {
 
       return () => clearTimeout(timeoutId);
     }
-  }, [search, resumeUploaded, showAllJobs, showUploadCard, isAuthenticated, page]);
+  }, [search, resumeUploaded, showAllJobs, showUploadCard, isAuthenticated, profileLoaded, page]);
 
   const handleDragOver = (e) => {
     e.preventDefault();
@@ -584,6 +594,8 @@ export default function Dashboard() {
               />
             </div>
 
+            {!profileLoaded && !profileLoadError && <p role="status" style={{ color: "rgba(255,255,255,0.6)" }}>Loading your saved resume settings...</p>}
+            {profileLoadError && <p role="alert" style={{ color: "#fca5a5" }}>{profileLoadError}</p>}
             {loading && <p role="status" style={{ color: "rgba(255,255,255,0.6)" }}>
               {resumeUploaded && !showAllJobs
                 ? "Finding matches across the job catalog. The first match can take a little while; we’ll save it so future visits are faster."
